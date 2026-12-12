@@ -1,0 +1,79 @@
+diff --git a/Platforms/Xiaomi/shengPkg/Library/MemoryMapLib/MemoryMapLib.c b/Platforms/Xiaomi/shengPkg/Library/MemoryMapLib/MemoryMapLib.c
+index 8ace77b..db63c39 100644
+--- a/Platforms/Xiaomi/shengPkg/Library/MemoryMapLib/MemoryMapLib.c
++++ b/Platforms/Xiaomi/shengPkg/Library/MemoryMapLib/MemoryMapLib.c
+@@ -69,6 +69,8 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
+   {"DRAM bank 1 high", 0x8C0000000, 0x140000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+   {"IMEM Base", 0x14680000, 0x0002A000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
+   {"IMEM Cookie Base", 0x146AA000, 0x00016000, AddDev, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
++  {"GCC", 0x00100000, 0x00200000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
++  {"UFS", 0x01D80000, 0x00010000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+   {"IPC_ROUTER_TOP", 0x00400000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+   {"SECURITY CONTROL", 0x00780000, 0x00007000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+   {"QUP", 0x00800000, 0x00300000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+@@ -207,6 +209,7 @@ ShengPrepareMemoryMap (IN CONST VOID *Fdt)
+   SHENG_RAM_RANGE Free[SHENG_RANGE_LIMIT];
+   SHENG_RAM_RANGE Reserved[SHENG_RANGE_LIMIT];
+   SHENG_RAM_RANGE Inputs[2];
++  UINTN InputCount = 0;
+   UINTN FreeCount = 0, ReservedCount = 0, Count = 0;
+   INT32 Root, Memory, Res, Length, Mpss;
+   CONST VOID *Value;
+@@ -216,22 +219,28 @@ ShengPrepareMemoryMap (IN CONST VOID *Fdt)
+   if (Fdt == NULL || ((UINTN)Fdt & 3) || FdtCheckHeader (Fdt) != 0) { return; }
+   Root = FdtPathOffset (Fdt, "/");
+   Memory = FdtPathOffset (Fdt, "/memory");
++  if (Memory < 0 && Root >= 0) {
++    for (INT32 Node = FdtFirstSubnode (Fdt, Root); Node >= 0; Node = FdtNextSubnode (Fdt, Node)) {
++      CONST CHAR8 *Type = FdtGetProp (Fdt, Node, "device_type", &Length);
++      if (Type != NULL && Length == 7 && CompareMem (Type, "memory", 7) == 0) { Memory = Node; break; }
++    }
++  }
+   Res = FdtPathOffset (Fdt, "/reserved-memory");
+-  // These corrections are qualified against the 8 GiB sheng layout only.
++  // The 16 GiB limits come from the UniXNU-xiaomipad6spro community profile.
+   if (Root < 0 || Memory < 0 || Res < 0 ||
+       !ShengTwoCells (Fdt, Root, "#address-cells") || !ShengTwoCells (Fdt, Root, "#size-cells") ||
+       !ShengTwoCells (Fdt, Res, "#address-cells") || !ShengTwoCells (Fdt, Res, "#size-cells")) { return; }
+   Value = FdtGetProp (Fdt, Memory, "ddr_size", &Length);
+-  if (Value == NULL || Length != 4 || Fdt32ToCpu (ReadUnaligned32 (Value)) != 8 ||
++  if (Value == NULL || Length != 4 || (Fdt32ToCpu (ReadUnaligned32 (Value)) != 8 && Fdt32ToCpu (ReadUnaligned32 (Value)) != 12 && Fdt32ToCpu (ReadUnaligned32 (Value)) != 16) ||
+       !ShengEnabled (Fdt, Memory) || !ShengRanges (Fdt, Memory, Free, &FreeCount) ||
+-      FreeCount == 0 || !ShengInitrd (Fdt, &Inputs[0])) { return; }
++      FreeCount == 0) { return; }
+   BOOLEAN HasHighBank = FALSE;
+   for (UINTN I = 0; I < FreeCount; I++) {
+     UINT64 Base = Free[I].Base;
+     UINT64 End = Free[I].End;
+     if (!((Base >= 0x80000000ULL && End <= 0x100000000ULL) ||
+-          (Base >= 0x880000000ULL && End <= 0xa00000000ULL))) { return; }
+-    if (Base == 0x8c0000000ULL && End == 0xa00000000ULL) { HasHighBank = TRUE; }
++          (Base >= 0x880000000ULL && End <= 0xc00000000ULL))) { return; }
++    if (Base == 0x8c0000000ULL && End >= 0x900000000ULL && End <= 0xc00000000ULL) { HasHighBank = TRUE; }
+     for (UINTN J = 0; J < I; J++) {
+       if (Base < Free[J].End && End > Free[J].Base) { return; }
+     }
+@@ -260,10 +269,11 @@ ShengPrepareMemoryMap (IN CONST VOID *Fdt)
+   // Keep the ADSP's fixed DMA buffer and both ABL handoff inputs out of DXE allocations.
+   if (!ShengCut (Free, &FreeCount, (SHENG_RAM_RANGE){0xd0000000, 0xd0010000}) ||
+       (UINT64)(UINTN)Fdt > MAX_UINT64 - Total - SHENG_PAGE_MASK) { return; }
+-  Inputs[1] = (SHENG_RAM_RANGE){(UINT64)(UINTN)Fdt, (UINT64)(UINTN)Fdt + Total};
+-  for (UINTN I = 0; I < ARRAY_SIZE (Inputs); I++) {
++  if (ShengInitrd (Fdt, &Inputs[InputCount])) { InputCount++; }
++  Inputs[InputCount++] = (SHENG_RAM_RANGE){(UINT64)(UINTN)Fdt, (UINT64)(UINTN)Fdt + Total};
++  for (UINTN I = 0; I < InputCount; I++) {
+     if (!((Inputs[I].Base >= 0x80000000ULL && Inputs[I].End <= 0x100000000ULL) ||
+-          (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= 0xa00000000ULL))) { return; }
++          (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= 0xc00000000ULL))) { return; }
+     Inputs[I].Base &= ~SHENG_PAGE_MASK;
+     Inputs[I].End = (Inputs[I].End + SHENG_PAGE_MASK) & ~SHENG_PAGE_MASK;
+     if (!ShengCut (Free, &FreeCount, Inputs[I])) { return; }
+@@ -307,7 +317,7 @@ ShengPrepareMemoryMap (IN CONST VOID *Fdt)
+         Held.MemoryType = Reserv;
+         Held.HobOption = HobOnlyNoCacheSetting;
+         // Boot inputs are explicitly mapped below.
+-        for (UINTN K = 0; K < ARRAY_SIZE (Inputs); K++) {
++        for (UINTN K = 0; K < InputCount; K++) {
+           if (Inputs[K].Base < Keep[J].End && Inputs[K].End > Keep[J].Base) {
+             Held.HobOption = AddMem;
+             break;

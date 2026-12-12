@@ -56,6 +56,8 @@ patches=()
 patch_count=0
 queue_patch "$core" core.patch
 queue_patch "$device" device.patch
+queue_patch "$device" sheng-16g-board.patch
+queue_patch "$uefi" sheng-16g-uefi.patch
 queue_patch "$ufs" sheng-ufs.patch
 for ((index = 0; index < patch_count; index++)); do
     git -C "${patch_repos[index]}" apply "${patches[index]}"
