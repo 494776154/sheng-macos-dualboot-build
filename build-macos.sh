@@ -25,6 +25,46 @@ fi
 export UNIXNU_UNIQUE_CHIP_ID
 
 bash "$bundle/prepare-sources.sh" "$workspace"
+python3 - "$workspace/UniXNU" "$workspace/UniXNU-sheng" <<'PY'
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+core, device = map(Path, sys.argv[1:])
+patch = core / 'patches/xnu-12377/native-4k-bootstrap-capacity.patch'
+source = patch.read_text()
+old = '''+/* Native 4 KiB: two roots plus up to seven L2 pages per 6 GiB mapping.
++ * The physical and virtual bases may each straddle an extra 1 GiB region.
++ */
++#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 16)'''
+new = '''+/* Native 4 KiB: two roots plus up to fourteen L2 pages per 13 GiB mapping.
++ * Reserve two extra pages for headroom; keep the existing bounds check.
++ */
++#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 32)'''
+if source.count(old) != 1:
+    raise SystemExit('Expected the pinned native 4 KiB bootstrap pool')
+patch.write_text(source.replace(old, new))
+
+bundle = base64.b64decode(os.environ['UNIXNU_INSTALLED_ROOT_POLICIES_B64'], validate=True)
+if len(bundle) != 395 + 3 * 544 or bundle[:8] != b'VROOTKEY':
+    raise SystemExit('Expected the authenticated installed root policies')
+key = bundle[:395]
+digest = hashlib.sha256(key).digest()
+root = device / 'scripts/policies/macos-27.3-26C5035r'
+for offset, name in enumerate(('OS', 'SystemOS', 'App')):
+    policy = root / name
+    header = bundle[395 + offset * 544:395 + (offset + 1) * 544]
+    record = json.loads((policy / 'verification.json').read_text())
+    if header[56:88].hex() != record['image_sha256'] or header[120:152] != digest:
+        raise SystemExit(name + ': root policy does not match the pinned image and key')
+    record['trusted_key_sha256'] = digest.hex()
+    (policy / 'verification.json').write_text(json.dumps(record, indent=2) + '\n')
+    (policy / 'trusted-key.bin').write_bytes(key)
+    (policy / 'manifest.header.bin').write_bytes(header)
+PY
 cd "$workspace/UniXNU"
 target=out/sheng/macos-27.3-26C5035r/sheng_macos
 if [[ ! -f $target/runtime/data.dbr && -z ${UNIXNU_LAB_PASSWORD:-} ]]; then
@@ -47,7 +87,7 @@ fi
 ./unixnu defconfig sheng_macos_defconfig -D ../UniXNU-sheng --os macos-27
 ./unixnu fetch --os macos-27
 python3 "$bundle/pin-wifi-freebsd.py" ../UniXNU-sheng/drivers/Ath12kWifi
-python3 ../UniXNU-sheng/scripts/prepare-macos-install.py
+python3 ../UniXNU-sheng/scripts/prepare-macos-install.py --reuse-policies
 ../UniXNU-sheng/scripts/package.sh --os macos-27 --uefi ../uefi-sheng
 python3 - "$target" <<'PY'
 import json
@@ -62,10 +102,3 @@ if '-DUNIXNU_SHENG_ROOT_PARTITION="linux"' not in command:
 if not 0 < (target / 'boot/boot.img').stat().st_size <= 201326592:
     raise SystemExit('The boot image exceeds the 192 MiB boot_b partition')
 PY
-objects=()
-for window in OS SystemOS App; do
-    objects+=(--object "$window.vroot=$target/tree/build/verified-root-$window/hashes.bin")
-done
-./unixnu build userdata -D ../UniXNU-sheng --os macos-27 "${objects[@]}"
-printf 'Boot image: %s/%s/boot/boot.img\n' "$PWD" "$target"
-printf 'Root image: %s/%s/userdata/unixnu-root.img\n' "$PWD" "$target"
