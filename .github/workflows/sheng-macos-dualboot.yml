@@ -33,17 +33,34 @@ jobs:
             echo "$HOME/.cargo/bin"
             echo "$(brew --prefix bison)/bin"
           } >> "$GITHUB_PATH"
+      - name: Restore the verified 730 GiB installation seed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEED_TRANSFER_KEY: ${{ secrets.UNIXNU_BOOT48_SEED_TRANSFER_KEY }}
+        run: |
+          umask 077
+          test -n "$SEED_TRANSFER_KEY"
+          job_dir="$RUNNER_TEMP/sheng-48page-seed"
+          mkdir "$job_dir"
+          trap 'rm -f "$job_dir/identity"' EXIT
+          printf '%s\n' "$SEED_TRANSFER_KEY" > "$job_dir/identity"
+          unset SEED_TRANSFER_KEY
+          gh release download sheng-boot48-seed-input-20261213 --repo "$GITHUB_REPOSITORY" \
+            --pattern 'seed-input.dbr.age' --dir "$job_dir"
+          age -d -i "$job_dir/identity" -o "$job_dir/data-730.dbr" "$job_dir/seed-input.dbr.age"
+          cd "$job_dir"
+          echo '796aa039919834032aeb20724447346d193dd1f9548333c0c9dc7925d9508417  data-730.dbr' | shasum -a 256 -c -
       - name: Build the 48-page trial kernel and payload
         id: build
         env:
           BUILD_WORKSPACE: ${{ runner.temp }}/sheng-48page-${{ github.run_id }}-${{ github.run_attempt }}
           GITHUB_TOKEN: ${{ github.token }}
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
-          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          UNIXNU_BOOT48_DATA_SEED: ${{ runner.temp }}/sheng-48page-seed/data-730.dbr
           UNIXNU_BOOT48_ROOT_POLICIES_B64: ${{ secrets.UNIXNU_BOOT48_ROOT_POLICIES_B64 }}
         run: |
           if [[ ! $ARTIFACT_RECIPIENT =~ ^age1[0-9a-z]+$ ||
-                -z $UNIXNU_LAB_PASSWORD || -z $UNIXNU_BOOT48_ROOT_POLICIES_B64 ]]; then
+                ! -s $UNIXNU_BOOT48_DATA_SEED || -z $UNIXNU_BOOT48_ROOT_POLICIES_B64 ]]; then
             exit 1
           fi
           bash build-macos.sh "$BUILD_WORKSPACE" >"$RUNNER_TEMP/sheng-48page.log" 2>&1

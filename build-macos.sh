@@ -67,11 +67,8 @@ for offset, name in enumerate(('OS', 'SystemOS', 'App')):
 PY
 cd "$workspace/UniXNU"
 target=out/sheng/macos-27.3-26C5035r/sheng_macos
-if [[ ! -f $target/runtime/data.dbr && -z ${UNIXNU_LAB_PASSWORD:-} ]]; then
-    read -rsp 'Initial macOS administrator password: ' UNIXNU_LAB_PASSWORD
-    printf '\n'
-    export UNIXNU_LAB_PASSWORD
-fi
+mkdir -p "$target/runtime"
+install -m 600 "${UNIXNU_BOOT48_DATA_SEED:?Verified 730 GiB Data seed required}" "$target/runtime/data.dbr"
 
 if [[ -z ${CLANG_BIN:-} ]]; then
     llvm=$(brew --prefix llvm@22)
@@ -95,6 +92,14 @@ import sys
 from pathlib import Path
 
 target = Path(sys.argv[1])
+runtime = json.loads((target / 'runtime/inputs.json').read_text())
+if runtime['data_volume_uuid'] != '2F830E08-150C-4F4E-B92B-B456FB71E467':
+    raise SystemExit('The compiler did not bind the installed Data UUID')
+if runtime['inputs']['data_ramdisk']['sha256'] != '796aa039919834032aeb20724447346d193dd1f9548333c0c9dc7925d9508417':
+    raise SystemExit('The runtime did not preserve the supplied Data seed')
+config = (target / '.config').read_text()
+if 'CONFIG_XNU_OWNER_DATA_VOLUME_UUID="2F830E08-150C-4F4E-B92B-B456FB71E467"' not in config:
+    raise SystemExit('The selected XNU configuration uses a different Data UUID')
 record = target / 'tree/build/sheng-source-storage/NativeUfs.command.json'
 command = json.loads(record.read_text())
 if '-DUNIXNU_SHENG_ROOT_PARTITION="linux"' not in command:
