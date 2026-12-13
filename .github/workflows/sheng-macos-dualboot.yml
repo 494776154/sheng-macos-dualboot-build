@@ -1,4 +1,4 @@
-name: sheng macOS 13 GiB boot trial
+name: sheng macOS 48-page boot trial
 
 on:
   workflow_dispatch:
@@ -33,38 +33,38 @@ jobs:
             echo "$HOME/.cargo/bin"
             echo "$(brew --prefix bison)/bin"
           } >> "$GITHUB_PATH"
-      - name: Build the 13 GiB trial kernel and payload
+      - name: Build the 48-page trial kernel and payload
         id: build
         env:
-          BUILD_WORKSPACE: ${{ runner.temp }}/sheng-13g-${{ github.run_id }}-${{ github.run_attempt }}
+          BUILD_WORKSPACE: ${{ runner.temp }}/sheng-48page-${{ github.run_id }}-${{ github.run_attempt }}
           GITHUB_TOKEN: ${{ github.token }}
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
           UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
-          UNIXNU_INSTALLED_ROOT_POLICIES_B64: ${{ secrets.UNIXNU_INSTALLED_ROOT_POLICIES_B64 }}
+          UNIXNU_BOOT48_ROOT_POLICIES_B64: ${{ secrets.UNIXNU_BOOT48_ROOT_POLICIES_B64 }}
         run: |
           if [[ ! $ARTIFACT_RECIPIENT =~ ^age1[0-9a-z]+$ ||
-                -z $UNIXNU_LAB_PASSWORD || -z $UNIXNU_INSTALLED_ROOT_POLICIES_B64 ]]; then
+                -z $UNIXNU_LAB_PASSWORD || -z $UNIXNU_BOOT48_ROOT_POLICIES_B64 ]]; then
             exit 1
           fi
-          bash build-macos.sh "$BUILD_WORKSPACE" >"$RUNNER_TEMP/sheng-13g.log" 2>&1
+          bash build-macos.sh "$BUILD_WORKSPACE" >"$RUNNER_TEMP/sheng-48page.log" 2>&1
           target="$BUILD_WORKSPACE/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
           mcopy -i "$target/payload/payload.img" '::/EFI/UniXNU/Payloads/kernel.macho' "$RUNNER_TEMP/kernel.macho"
           mcopy -i "$target/payload/payload.img" '::/EFI/UniXNU/Payloads/kernel.macho.vroot' "$RUNNER_TEMP/kernel.macho.vroot"
           mkdir artifacts
           tar -C "$RUNNER_TEMP" -cf - kernel.macho kernel.macho.vroot \
             | zstd -T0 -3 \
-            | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-13g-kernel.tar.zst.age
+            | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-48page-kernel.tar.zst.age
       - name: Encrypt the build log
         if: ${{ always() && steps.build.outcome != 'skipped' }}
         run: |
-          if [[ -f "$RUNNER_TEMP/sheng-13g.log" ]]; then
+          if [[ -f "$RUNNER_TEMP/sheng-48page.log" ]]; then
             mkdir -p artifacts
-            age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-13g.log.age "$RUNNER_TEMP/sheng-13g.log"
+            age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-48page.log.age "$RUNNER_TEMP/sheng-48page.log"
           fi
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.build.outcome != 'skipped' }}
         with:
-          name: sheng-13g-trial
+          name: sheng-48page-trial
           path: artifacts/*.age
           if-no-files-found: error
           retention-days: 2

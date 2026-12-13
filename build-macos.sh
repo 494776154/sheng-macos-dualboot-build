@@ -41,14 +41,14 @@ old = '''+/* Native 4 KiB: two roots plus up to seven L2 pages per 6 GiB mapping
 + */
 +#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 16)'''
 new = '''+/* Native 4 KiB: two roots plus up to fourteen L2 pages per 13 GiB mapping.
-+ * Reserve two extra pages for headroom; keep the existing bounds check.
++ * Match the sheng 16 GB test patch; keep the existing bounds check.
 + */
-+#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 32)'''
++#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 48)'''
 if source.count(old) != 1:
     raise SystemExit('Expected the pinned native 4 KiB bootstrap pool')
 patch.write_text(source.replace(old, new))
 
-bundle = base64.b64decode(os.environ['UNIXNU_INSTALLED_ROOT_POLICIES_B64'], validate=True)
+bundle = base64.b64decode(os.environ['UNIXNU_BOOT48_ROOT_POLICIES_B64'], validate=True)
 if len(bundle) != 395 + 3 * 544 or bundle[:8] != b'VROOTKEY':
     raise SystemExit('Expected the authenticated installed root policies')
 key = bundle[:395]
