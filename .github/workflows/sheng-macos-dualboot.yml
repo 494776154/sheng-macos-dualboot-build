@@ -2,97 +2,61 @@ name: sheng macOS dual boot
 
 on:
   workflow_dispatch:
+    inputs:
+      input_tag:
+        description: Draft Release holding the encrypted verified 90 GiB Data seed
+        type: string
+        required: true
 
 permissions:
   contents: write
 
 jobs:
-  images:
+  grow-data:
     runs-on: macos-26
-    timeout-minutes: 360
+    timeout-minutes: 30
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
-      UNIXNU_IPSW_JOBS: 16
+      GH_TOKEN: ${{ github.token }}
+      INPUT_TAG: ${{ inputs.input_tag }}
       ARTIFACT_RECIPIENT: ${{ vars.UNIXNU_ARTIFACT_RECIPIENT }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Verify the build secrets are configured
+      - name: Set up age and the matching UniXNU source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_TAG" =~ ^sheng-data-input-[0-9]{8}-[0-9]{6}$ ]]
+          [[ "$ARTIFACT_RECIPIENT" =~ ^age1[0-9a-z]+$ ]]
+          command -v age >/dev/null || brew install age
+          source_dir="$RUNNER_TEMP/unixnu-grow"
+          git init -q "$source_dir"
+          git -C "$source_dir" remote add origin https://github.com/UniXNU/UniXNU.git
+          git -C "$source_dir" fetch --depth 1 origin 8542980d02b4d2cc5c32ee3542de1760b2562aac
+          git -C "$source_dir" switch --detach FETCH_HEAD
+          git -C "$source_dir" submodule update --init --depth 1 -- drivers/DarwinBoot
+          test "$(git -C "$source_dir/drivers/DarwinBoot" rev-parse HEAD)" = 5243c68ec332a227fe3680cd5da6d5a0e127035c
+      - name: Grow the verified Data seed to 730 GiB
+        shell: bash
         env:
-          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
-          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          SEED_TRANSFER_KEY: ${{ secrets.UNIXNU_GROW_DATA_TRANSFER_KEY }}
         run: |
-          if [[ ! $UNIXNU_UNIQUE_CHIP_ID =~ ^[0-9a-fA-F]{16}$ ||
-                $UNIXNU_UNIQUE_CHIP_ID == 0000000000000000 ||
-                -z $UNIXNU_LAB_PASSWORD ||
-                ! $ARTIFACT_RECIPIENT =~ ^age1[0-9a-z]+$ ]]; then
-            printf 'Configure the two device Secrets and the age public recipient.\n' >&2
-            exit 1
-          fi
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-      - name: Install the UniXNU build tools
-        run: |
-          df -h "$RUNNER_TEMP"
-          brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc \
-            spirv-tools bison pkgconf rustup unifdef openssl@3 zstd age blacktop/tap/ipsw
-          rustup toolchain install 1.98.0 --profile minimal --component rust-src
-          {
-            echo "$HOME/.cargo/bin"
-            echo "$(brew --prefix bison)/bin"
-          } >> "$GITHUB_PATH"
-      - name: Build boot image and dedicated root image
-        id: build
-        env:
-          BUILD_WORKSPACE: ${{ runner.temp }}/sheng-${{ github.run_id }}-${{ github.run_attempt }}
-          GITHUB_TOKEN: ${{ github.token }}
-          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
-          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
-        run: |
-          if ! bash build-macos.sh "$BUILD_WORKSPACE" >"$RUNNER_TEMP/sheng-build.log" 2>&1; then
-            printf 'The build failed. The full log will be encrypted for download.\n' >&2
-            exit 1
-          fi
-      - name: Encrypt device-specific files
-        id: package
-        env:
-          BUILD_WORKSPACE: ${{ runner.temp }}/sheng-${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          set -o pipefail
-          df -h "$BUILD_WORKSPACE"
-          target="$BUILD_WORKSPACE/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
-          mkdir -p artifacts
-          for file in "$target/boot/boot.img" "$target/package.manifest.json" "$target/runtime/data.dbr" \
-                      "$target/userdata/unixnu-root.json"; do
-            age -r "$ARTIFACT_RECIPIENT" -o "artifacts/${file##*/}.age" "$file"
-          done
-          zstd -T0 -3 -c "$target/userdata/unixnu-root.img" \
-            | age -r "$ARTIFACT_RECIPIENT" \
-            | split -b 1024m -a 3 - artifacts/unixnu-root.img.zst.age.part-
-          cd artifacts
-          shasum -a 256 *.age *.age.part-* > SHA256SUMS
-      - name: Encrypt the diagnostic log
-        id: failure_report
-        if: ${{ failure() && steps.build.outcome == 'failure' }}
-        run: |
-          mkdir -p diagnostics
-          age -r "$ARTIFACT_RECIPIENT" -o diagnostics/sheng-build.log.age "$RUNNER_TEMP/sheng-build.log"
-      - name: Save encrypted files to a draft release
-        if: ${{ !cancelled() && (steps.package.outcome == 'success' || steps.failure_report.outcome == 'success') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGE_STATUS: ${{ steps.package.outcome }}
-        run: |
-          tag="sheng-macos-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          if [[ $PACKAGE_STATUS == success ]]; then
-            files=(artifacts/*.age artifacts/*.age.part-* artifacts/SHA256SUMS)
-            description="Encrypted device-specific images. The root image targets the linux partition."
-          else
-            files=(diagnostics/sheng-build.log.age)
-            description="Encrypted diagnostic log from an unsuccessful build."
-          fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "sheng macOS 27.3 images (run ${GITHUB_RUN_NUMBER})" \
-            --notes "$description" "${files[@]}"
+          set -euo pipefail
+          umask 077
+          job_dir="$RUNNER_TEMP/sheng-seed"
+          mkdir "$job_dir"
+          trap 'rm -f "$job_dir/identity" "$job_dir/data-90.dbr"' EXIT
+          test -n "$SEED_TRANSFER_KEY"
+          printf '%s\n' "$SEED_TRANSFER_KEY" > "$job_dir/identity"
+          unset SEED_TRANSFER_KEY
+          gh release download "$INPUT_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'seed-input.dbr.age' --dir "$job_dir"
+          age -d -i "$job_dir/identity" -o "$job_dir/data-90.dbr" "$job_dir/seed-input.dbr.age"
+          cd "$job_dir"
+          echo 'ab95f4cd95c064aac3096274d2abbe88d269562033b0aa81bd045766f7acc8cc  data-90.dbr' | shasum -a 256 -c -
+          python3 "$RUNNER_TEMP/unixnu-grow/scripts/seed-data-grow.py" --gib 730 data-90.dbr data-730.dbr | tee grow-result.json
+          age -r "$ARTIFACT_RECIPIENT" -o data-730.dbr.age data-730.dbr
+          shasum -a 256 data-730.dbr.age > SHA256SUMS
+          output_tag="sheng-data-730-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$output_tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title 'Encrypted sheng 730 GiB Data seed' \
+            --notes 'APFS Data seed grown from the verified 90 GiB installation seed. Input and output transferred with age encryption.' \
+            data-730.dbr.age SHA256SUMS grow-result.json
