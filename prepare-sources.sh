@@ -55,6 +55,8 @@ patch_repos=()
 patches=()
 patch_count=0
 queue_patch "$core" core.patch
+queue_patch "$core" sheng-16g-core-window.patch
+queue_patch "$core/drivers/DarwinBoot" sheng-16g-darwinboot-window.patch
 queue_patch "$device" device.patch
 queue_patch "$device" sheng-16g-board.patch
 queue_patch "$uefi" sheng-16g-uefi.patch
