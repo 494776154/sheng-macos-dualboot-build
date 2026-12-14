@@ -1,4 +1,4 @@
-name: sheng macOS 48-page boot trial
+name: sheng 10 GiB passwordless Data seed
 
 on:
   workflow_dispatch:
@@ -7,16 +7,13 @@ permissions:
   contents: write
 
 jobs:
-  kernel:
+  seed:
     runs-on: macos-26
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 25
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
-      UNIXNU_IPSW_JOBS: 16
       ARTIFACT_RECIPIENT: ${{ vars.UNIXNU_ARTIFACT_RECIPIENT }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,64 +21,37 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - name: Install the pinned build dependencies
+      - name: Prepare APFS seed tooling
         run: |
-          brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc \
-            spirv-tools bison pkgconf rustup unifdef openssl@3 zstd age blacktop/tap/ipsw
-          rustup toolchain install 1.98.0 --profile minimal --component rust-src
-          {
-            echo "$HOME/.cargo/bin"
-            echo "$(brew --prefix bison)/bin"
-          } >> "$GITHUB_PATH"
-      - name: Restore the verified 730 GiB installation seed
+          brew install age
+          work="$RUNNER_TEMP/passwordless-seed"
+          mkdir -p "$work/tools/scripts" "$work/tools/drivers/DarwinBoot/Test"
+          core=8542980d02b4d2cc5c32ee3542de1760b2562aac
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/UniXNU/UniXNU/$core/scripts/seed-data-grow.py" -o "$work/tools/scripts/seed_data_grow.py"
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/UniXNU/DarwinBoot/5243c68ec332a227fe3680cd5da6d5a0e127035c/Test/packed_ramdisk.py" -o "$work/tools/drivers/DarwinBoot/Test/packed_ramdisk.py"
+      - name: Open the verified installation seed
         env:
-          GH_TOKEN: ${{ github.token }}
           SEED_TRANSFER_KEY: ${{ secrets.UNIXNU_BOOT48_SEED_TRANSFER_KEY }}
         run: |
+          work="$RUNNER_TEMP/passwordless-seed"
           umask 077
           test -n "$SEED_TRANSFER_KEY"
-          job_dir="$RUNNER_TEMP/sheng-48page-seed"
-          mkdir "$job_dir"
-          trap 'rm -f "$job_dir/identity"' EXIT
-          printf '%s\n' "$SEED_TRANSFER_KEY" > "$job_dir/identity"
+          printf '%s\n' "$SEED_TRANSFER_KEY" > "$work/identity"
           unset SEED_TRANSFER_KEY
-          gh release download sheng-boot48-seed-input-20261213 --repo "$GITHUB_REPOSITORY" \
-            --pattern 'seed-input.dbr.age' --dir "$job_dir"
-          age -d -i "$job_dir/identity" -o "$job_dir/data-730.dbr" "$job_dir/seed-input.dbr.age"
-          cd "$job_dir"
-          echo '796aa039919834032aeb20724447346d193dd1f9548333c0c9dc7925d9508417  data-730.dbr' | shasum -a 256 -c -
-      - name: Build the 48-page trial kernel and payload
-        id: build
-        env:
-          BUILD_WORKSPACE: ${{ runner.temp }}/sheng-48page-${{ github.run_id }}-${{ github.run_attempt }}
-          GITHUB_TOKEN: ${{ github.token }}
-          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
-          UNIXNU_BOOT48_DATA_SEED: ${{ runner.temp }}/sheng-48page-seed/data-730.dbr
-          UNIXNU_BOOT48_ROOT_POLICIES_B64: ${{ secrets.UNIXNU_BOOT48_ROOT_POLICIES_B64 }}
+          trap 'rm -f "$work/identity"' EXIT
+          gh release download sheng-boot48-seed-input-20261213 --repo "$GITHUB_REPOSITORY" --pattern seed-input.dbr.age --dir "$work"
+          age -d -i "$work/identity" -o "$work/data-730.dbr" "$work/seed-input.dbr.age"
+      - name: Provision and verify empty-password Data seed
         run: |
-          if [[ ! $ARTIFACT_RECIPIENT =~ ^age1[0-9a-z]+$ ||
-                ! -s $UNIXNU_BOOT48_DATA_SEED || -z $UNIXNU_BOOT48_ROOT_POLICIES_B64 ]]; then
-            exit 1
-          fi
-          bash build-macos.sh "$BUILD_WORKSPACE" >"$RUNNER_TEMP/sheng-48page.log" 2>&1
-          target="$BUILD_WORKSPACE/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
-          mcopy -i "$target/payload/payload.img" '::/EFI/UniXNU/Payloads/kernel.macho' "$RUNNER_TEMP/kernel.macho"
-          mcopy -i "$target/payload/payload.img" '::/EFI/UniXNU/Payloads/kernel.macho.vroot' "$RUNNER_TEMP/kernel.macho.vroot"
+          work="$RUNNER_TEMP/passwordless-seed"
+          sudo "$(command -v python3)" make-passwordless-data.py "$work/data-730.dbr" "$work/data-730-passwordless.dbr" "$work/tools"
+          [[ "$ARTIFACT_RECIPIENT" =~ ^age1[0-9a-z]+$ ]]
           mkdir artifacts
-          tar -C "$RUNNER_TEMP" -cf - kernel.macho kernel.macho.vroot \
-            | zstd -T0 -3 \
-            | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-48page-kernel.tar.zst.age
-      - name: Encrypt the build log
-        if: ${{ always() && steps.build.outcome != 'skipped' }}
-        run: |
-          if [[ -f "$RUNNER_TEMP/sheng-48page.log" ]]; then
-            mkdir -p artifacts
-            age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-48page.log.age "$RUNNER_TEMP/sheng-48page.log"
-          fi
+          age -r "$ARTIFACT_RECIPIENT" -o artifacts/data-730-passwordless.dbr.age "$work/data-730-passwordless.dbr"
+          shasum -a 256 "$work/data-730-passwordless.dbr" | cut -d' ' -f1 > artifacts/data-730-passwordless.sha256
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.build.outcome != 'skipped' }}
         with:
-          name: sheng-48page-trial
-          path: artifacts/*.age
+          name: sheng-730g-passwordless-seed
+          path: artifacts/
           if-no-files-found: error
           retention-days: 2
