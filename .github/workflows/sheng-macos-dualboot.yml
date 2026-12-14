@@ -63,9 +63,23 @@ jobs:
                 ! -s $UNIXNU_BOOT48_DATA_SEED || -z $UNIXNU_BOOT48_ROOT_POLICIES_B64 ]]; then
             exit 1
           fi
-          bash build-macos.sh "$BUILD_WORKSPACE" >"$RUNNER_TEMP/sheng-latest.log" 2>&1
           target="$BUILD_WORKSPACE/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
-          mkdir artifacts
+          if bash build-macos.sh "$BUILD_WORKSPACE" >"$RUNNER_TEMP/sheng-latest.log" 2>&1; then
+            mkdir artifacts
+          else
+            runtime_log="$target/logs/runtime.log"
+            if [[ -f "$runtime_log" ]]; then
+              tail -n 400 "$runtime_log" >>"$RUNNER_TEMP/sheng-latest.log"
+            fi
+            plugin="$target/tree/build/adreno-metal-plugin-macos27"
+            if [[ -f "$plugin/NativeAdrenoMetal.map" && -f "$plugin/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal" ]]; then
+              mkdir -p artifacts
+              tar -C "$plugin" -cf - NativeAdrenoMetal.map NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal \
+                | zstd -T0 -3 \
+                | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-latest-gpu-link.tar.zst.age
+            fi
+            exit 1
+          fi
           tar -C "$target/boot" -cf - boot.img \
             | zstd -T0 -3 \
             | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-latest-10g-boot.tar.zst.age
