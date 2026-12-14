@@ -2,12 +2,36 @@ name: sheng latest upstream 10 GiB macOS
 
 on:
   workflow_dispatch:
+    inputs:
+      preflight_only:
+        description: Run source checks without building the macOS image
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the pinned source and Wi-Fi interfaces
+        run: |
+          workspace="$RUNNER_TEMP/sheng-preflight"
+          bash prepare-sheng-latest.sh "$workspace"
+          python3 check-sheng-wifi-abi.py "$workspace/UniXNU-sheng"
+          python3 "$workspace/UniXNU-sheng/scripts/check-wifi-awdl-host.py"
+          python3 "$workspace/UniXNU/scripts/test-rust-pac-rewrite.py"
+
   kernel:
+    needs: preflight
+    if: ${{ inputs.preflight_only == false }}
     runs-on: macos-26
     timeout-minutes: 120
     defaults:
