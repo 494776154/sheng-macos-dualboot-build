@@ -125,6 +125,16 @@ Params:
     add     x8, x8, x9
     cmp     x8, x6
     b.lo    .Lclean
+    ldr     w6, [x0, #4]     /* the DTB totalsize is big-endian */
+    rev     w6, w6
+    add     x6, x0, x6
+    sub     x10, x9, #1
+    bic     x8, x0, x10
+.Lclean_fdt:
+    dc      cvac, x8
+    add     x8, x8, x9
+    cmp     x8, x6
+    b.lo    .Lclean_fdt
     dsb     sy
     ic      iallu
     dsb     sy

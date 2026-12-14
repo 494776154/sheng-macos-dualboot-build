@@ -42,7 +42,7 @@ uintptr_t PickerPrepare(uint8_t *fdt, uintptr_t base, const struct Params *p)
     if (!fdt || p->end > MAX_IMAGE || p->firmware >= p->payload ||
         p->payload - p->firmware != FD_SIZE || p->payload > p->end ||
         p->size > p->end - p->payload || p->size < 24 ||
-        intersects(base, base + p->end, FD_BASE, FD_BASE + FD_SIZE)) return 0;
+        intersects(base, base + p->end, 0xa7000000ull, 0xa8000000ull)) return 0;
 
     if (be32(fdt) != 0xd00dfeed) return 0;
     uint32_t total = be32(fdt + 4), structure = be32(fdt + 8);
@@ -51,7 +51,7 @@ uintptr_t PickerPrepare(uint8_t *fdt, uintptr_t base, const struct Params *p)
     if (total < 40 || total > (8u << 20) || structure < 40 || strings < 40 ||
         structure > total || structure_size > total - structure ||
         strings > total || strings_size > total - strings ||
-        intersects((uintptr_t)fdt, (uintptr_t)fdt + total, FD_BASE, FD_BASE + FD_SIZE)) return 0;
+        intersects((uintptr_t)fdt, (uintptr_t)fdt + total, 0xa7000000ull, 0xa8000000ull)) return 0;
 
     uint32_t end = structure + structure_size, pos = structure;
     uint8_t *start_value = NULL, *end_value = NULL;
