@@ -117,6 +117,24 @@ source = path.read_text()
 anchor = "keep.add('_nw_wifi_set_platform')\n"
 path.write_text(replace(source, anchor, anchor + "keep.add('_nw_wifi_country_get')\n", path))
 
+# The pinned Bluetooth driver has no optional AWDL channel-6 callback.
+# A weak import still leaves an unresolved reference in the ARM64e kernel link.
+path = device / 'package/WifiAwdl.cpp'
+source = path.read_text()
+source = replace(source,
+                 'extern "C" void sheng_bt_set_awdl_coex(int active) __attribute__((weak_import));\n',
+                 '', path)
+source = replace(source, '''void onAwdlBtCoexChanged(int ch6_active) {
+  if (sheng_bt_set_awdl_coex) sheng_bt_set_awdl_coex(ch6_active);
+}
+
+''', '', path)
+source = replace(source, '  onAwdlBtCoexChanged,\n', '  nullptr,\n', path)
+source = replace(source, '''// nw_wifi_awdl_* ABI, propagates ch 6 BT coexistence to QcaBluetooth, and
+''', '''// nw_wifi_awdl_* ABI and
+''', path)
+path.write_text(source)
+
 
 def wifi_calls(path):
     import re

@@ -18,6 +18,8 @@ getter = driver[driver.index("static uint32_t nw_country_cache;"):
                 driver.index("static void sync_awdl_country(void)")]
 fallback = awdl[awdl.index("void opsCountryGet("):
                 awdl.index("void opsSleepQuiesce(")]
+event_start = awdl.index("const struct nw_wifi_awdl_events kAwdlDriverEvents")
+events = awdl[event_start:awdl.index("\n};", event_start) + 3]
 
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp)
@@ -50,5 +52,23 @@ int main() {
     subprocess.run(["cc", "-std=c11", *flags, "-c", driver_source, "-o", obj], check=True)
     subprocess.run(["c++", "-std=c++17", *flags, board_source, obj, "-o", exe], check=True)
     subprocess.run([exe], check=True)
+
+    if sys.platform == "darwin":
+        events_source = path / "events.cpp"
+        events_source.write_text("""#include "nw_abi.h"
+void onAwdlRx(const uint8_t *, size_t) {}
+void onAwdlStateChanged(const nw_wifi_awdl_status *) {}
+void onAwdlActionRx(const nw_wifi_awdl_action_meta *, const uint8_t *, size_t) {}
+""" + events + """
+extern "C" const nw_wifi_awdl_events *entry() { return &kAwdlDriverEvents; }
+""")
+        obj = path / "events.o"
+        subprocess.run(["xcrun", "--sdk", "iphoneos", "clang++",
+                        "-target", "arm64e-apple-ios27.0", "-mkernel", "-std=c++17",
+                        *flags, "-c", events_source, "-o", obj], check=True)
+        subprocess.run(["xcrun", "ld", "-static", "-arch", "arm64e",
+                        "-platform_version", "ios", "27.0", "27.0", "-e", "_entry",
+                        "-o", path / "awdl-arm64e", obj], check=True)
+        print("PASS: ARM64e link of sheng's AWDL event table")
 
 print("PASS: sheng PCI MRRS member and AWDL country fallback compile, link and run")
