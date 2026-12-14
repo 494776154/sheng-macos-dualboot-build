@@ -26,18 +26,41 @@ checkout() {
     fi
 }
 
-checkout "$core" UniXNU 46e733132a52b16fb92f12802cfbe244814e6f2b
-checkout "$device" UniXNU-sheng 639d6a008625ea9c47c5f1f59cc43bbc1641c5fb
-checkout "$uefi" uefi-sheng e0dcc1144a02979a356271fa620bddb945475460
+queue_patch() {
+    local repo=$1 patch="$bundle/patches/$2"
+    if git -C "$repo" apply -R --check "$patch" 2>/dev/null; then
+        printf 'Already applied %s\n' "$2"
+    else
+        git -C "$repo" apply --check "$patch"
+        patch_repos[patch_count]="$repo"
+        patches[patch_count]="$patch"
+        patch_count=$((patch_count + 1))
+    fi
+}
+
+checkout "$core" UniXNU 8542980d02b4d2cc5c32ee3542de1760b2562aac
+checkout "$device" UniXNU-sheng c8f92b208068eeaa4cd2b0f592671f04ee70076e
+checkout "$uefi" uefi-sheng 8156d2e54a9f57818dc8b415a1a7dc28ad9ba4be
 git -C "$core" submodule update --init --recursive --depth 1
 if [[ ! -e "$device/drivers/ShengUfs/.git" ]]; then
     git -C "$device" submodule update --init --recursive --depth 1
 fi
 ufs="$device/drivers/ShengUfs"
-[[ $(git -C "$ufs" rev-parse HEAD) == 8f7ea0f20edef952a62233275c2e1ac659f281e2 ]]
-[[ $(git -C "$core/drivers/AdrenoMetal" rev-parse HEAD) == bfb49d4e7230e03898a51dea0d51c2ba79e69645 ]]
-[[ $(git -C "$core/drivers/DarwinBoot" rev-parse HEAD) == 59fcf5d493a579d1a8a81b758a06686ff23f3910 ]]
+if [[ $(git -C "$ufs" rev-parse HEAD) != 9d527ae1a8d36a7ff210f9f4c9b429549c34c991 ]]; then
+    printf 'Unexpected ShengUfs revision\n' >&2
+    exit 1
+fi
 
-git -C "$ufs" apply --check "$bundle/patches/sheng-ufs.patch"
-git -C "$ufs" apply "$bundle/patches/sheng-ufs.patch"
-python3 "$bundle/adapt-sheng-latest.py" "$core" "$device" "$uefi"
+patch_repos=()
+patches=()
+patch_count=0
+queue_patch "$core" core.patch
+queue_patch "$core" sheng-16g-core-window.patch
+queue_patch "$core/drivers/DarwinBoot" sheng-16g-darwinboot-window.patch
+queue_patch "$device" device.patch
+queue_patch "$device" sheng-16g-board.patch
+queue_patch "$uefi" sheng-16g-uefi.patch
+queue_patch "$ufs" sheng-ufs.patch
+for ((index = 0; index < patch_count; index++)); do
+    git -C "${patch_repos[index]}" apply "${patches[index]}"
+done

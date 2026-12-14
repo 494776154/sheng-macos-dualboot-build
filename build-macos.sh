@@ -25,7 +25,7 @@ fi
 export UNIXNU_UNIQUE_CHIP_ID
 export UNIXNU_SHENG_ROOT_PARTITION=linux
 
-bash "$bundle/prepare-sources.sh" "$workspace"
+bash "$bundle/prepare-sheng-latest.sh" "$workspace"
 python3 - "$workspace/UniXNU" "$workspace/UniXNU-sheng" <<'PY'
 import base64
 import hashlib
