@@ -29,6 +29,7 @@ jobs:
           brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc \
             spirv-tools bison pkgconf rustup unifdef openssl@3 zstd age blacktop/tap/ipsw
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          printf '%s\n' 'pub fn outliner_smoke() -> u8 { 1 }' | rustup run 1.98.0 rustc --crate-name outliner_smoke --crate-type lib --emit=obj --target aarch64-apple-darwin -C llvm-args=-enable-machine-outliner=never -o "$RUNNER_TEMP/outliner-smoke.o" -
           {
             echo "$HOME/.cargo/bin"
             echo "$(brew --prefix bison)/bin"

@@ -63,3 +63,19 @@ updated = replace(source, anchor, '''  {"GCC", 0x00100000, 0x00200000, AddDev, M
   {"UFS", 0x01D80000, 0x00010000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
 ''' + anchor, path)
 path.write_text(updated)
+
+
+path = core / 'scripts/build-adreno-metal-bridge.py'
+source = path.read_text()
+anchor = "if ARM64E:\n    env['RUSTC_BOOTSTRAP'] = '1'\n"
+updated = replace(source, anchor, anchor + '''if args.target == 'macos27':
+    # Outlined Rust helpers can inherit an indirect branch target from their
+    # caller. Generate ordinary functions so the existing PAC audit can
+    # verify the instructions without changing its acceptance rules.
+    codegen = ['-C', 'llvm-args=-enable-machine-outliner=never']
+    encoded = env.get('CARGO_ENCODED_RUSTFLAGS')
+    flags = encoded.split(chr(31)) if encoded else env.get('RUSTFLAGS', '').split()
+    env['CARGO_ENCODED_RUSTFLAGS'] = chr(31).join(flags + codegen)
+    identity['rust_codegen'] = codegen
+''', path)
+path.write_text(updated)
