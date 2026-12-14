@@ -79,3 +79,53 @@ updated = replace(source, anchor, anchor + '''if args.target == 'macos27':
     identity['rust_codegen'] = codegen
 ''', path)
 path.write_text(updated)
+
+
+# The merged board uses the country getter from the companion driver work.
+# Publish the same country the pinned driver already passes to the AWDL bridge.
+wifi = device / 'drivers/Ath12kWifi'
+path = wifi / 'include/nw_abi.h'
+source = path.read_text()
+anchor = 'void nw_wifi_status_get(struct nw_wifi_status *st);\n'
+updated = replace(source, anchor, anchor + 'void nw_wifi_country_get(char cc[3]); /* cached alpha2, or "XX" when unavailable */\n', path)
+path.write_text(updated)
+
+path = wifi / 'src/nw_wifi.c'
+source = path.read_text()
+anchor = 'static void sync_awdl_country(void) {\n'
+updated = replace(source, anchor, '''static uint32_t nw_country_cache;
+
+void nw_wifi_country_get(char cc[3]) {
+  if (!cc) return;
+  const uint32_t cached = __atomic_load_n(&nw_country_cache, __ATOMIC_RELAXED);
+  cc[0] = cached ? (char)(cached >> 8) : 'X';
+  cc[1] = cached ? (char)(cached & 0xffu) : 'X';
+  cc[2] = 0;
+}
+
+''' + anchor, path)
+anchor = '  if (src) nw_awdl_bridge_notify_country(src);\n'
+updated = replace(updated, anchor, '''  const uint32_t cached = src ? ((uint32_t)(uint8_t)src[0] << 8) | (uint8_t)src[1] : 0;
+  __atomic_store_n(&nw_country_cache, cached, __ATOMIC_RELAXED);
+''' + anchor, path)
+anchor = '  g_hw = NULL; nw_wifi_buffer_pool_configure(0);\n'
+updated = replace(updated, anchor, '  __atomic_store_n(&nw_country_cache, 0, __ATOMIC_RELAXED);\n' + anchor, path)
+path.write_text(updated)
+
+path = device / 'scripts/build-ath12k-wifi.py'
+source = path.read_text()
+anchor = "keep.add('_nw_wifi_set_platform')\n"
+path.write_text(replace(source, anchor, anchor + "keep.add('_nw_wifi_country_get')\n", path))
+
+
+def wifi_calls(path):
+    import re
+    text = re.sub(r'/\*.*?\*/|//[^\n]*', '', path.read_text(), flags=re.S)
+    return set(re.findall(r'\b(nw_wifi_[A-Za-z0-9_]+)\s*\(', text))
+
+
+declared = set().union(*(wifi_calls(path) for path in (wifi / 'include').glob('*.h')))
+board_calls = set().union(*(wifi_calls(path) for path in (device / 'package').glob('*.cpp')))
+if missing := board_calls - declared:
+    raise SystemExit('Sheng calls absent from Ath12kWifi headers: ' + ', '.join(sorted(missing)))
+print(f'PASS: all {len(board_calls)} board Wi-Fi calls are in the selected driver headers')

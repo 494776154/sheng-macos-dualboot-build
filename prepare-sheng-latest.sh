@@ -46,7 +46,6 @@ git -C "$device" add -- drivers/Ath12kWifi
 git -C "$device" submodule update --init --recursive -- drivers/Ath12kWifi
 [[ $(git -C "$wifi" rev-parse HEAD) == "$wifi_revision" ]]
 printf 'Using sheng Wi-Fi driver %s after submodule resolution\n' "$wifi_revision"
-python3 "$device/scripts/check-ath12k-exports.py"
 
 ufs="$device/drivers/ShengUfs"
 [[ $(git -C "$ufs" rev-parse HEAD) == 8f7ea0f20edef952a62233275c2e1ac659f281e2 ]]
@@ -56,3 +55,4 @@ ufs="$device/drivers/ShengUfs"
 git -C "$ufs" apply --check "$bundle/patches/sheng-ufs.patch"
 git -C "$ufs" apply "$bundle/patches/sheng-ufs.patch"
 python3 "$bundle/adapt-sheng-latest.py" "$core" "$device" "$uefi"
+python3 "$device/scripts/check-ath12k-exports.py"
