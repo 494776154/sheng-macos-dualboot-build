@@ -41,7 +41,7 @@ jobs:
           git clone --filter=blob:none --sparse --branch edk2-stable202511 --depth 1 https://github.com/tianocore/edk2.git out/edk2
           git -C out/edk2 sparse-checkout set MdePkg/Include
           curl -fsSL --retry 3 https://raw.githubusercontent.com/SharkyWoA/UEFI-sheng/e7e41eade8b81c1d2c8e67955d0651e403ba3429/Include/BootResetCore.h -o out/BootResetCore.h
-          clang --target=aarch64-pc-windows-msvc -c -O2 -Wall -Wextra -Werror -ffreestanding -fshort-wchar -fno-stack-protector -Iout -Iout/edk2/MdePkg/Include -Iout/edk2/MdePkg/Include/AArch64 hyperos-once.c -o out/hyperos-once.obj
+          clang --target=aarch64-pc-windows-msvc -c -O2 -Wall -Wextra -Werror -ffreestanding -fshort-wchar -fno-stack-protector -isystem out -Iout/edk2/MdePkg/Include -Iout/edk2/MdePkg/Include/AArch64 hyperos-once.c -o out/hyperos-once.obj
           lld-link /machine:arm64 /subsystem:efi_application /entry:HyperOsOnce /nodefaultlib /out:out/HyperOS.efi out/hyperos-once.obj
       - uses: actions/upload-artifact@v4
         with:
