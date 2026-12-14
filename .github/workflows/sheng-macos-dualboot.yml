@@ -155,7 +155,13 @@ jobs:
           printf '%s\n' 'deb [signed-by=/usr/share/keyrings/llvm-sheng.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' \
             | sudo tee /etc/apt/sources.list.d/llvm-sheng.list >/dev/null
           sudo apt-get -qq update
-          sudo apt-get -qq install clang-22 llvm-22 lld-22 device-tree-compiler acpica-tools nasm uuid-dev age
+          sudo apt-get -qq install clang-22 llvm-22 lld-22 device-tree-compiler acpica-tools nasm uuid-dev
+          curl -fsSL --retry 3 https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz \
+            -o "$RUNNER_TEMP/age.tar.gz"
+          echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  $RUNNER_TEMP/age.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP" age/age
+          age="$RUNNER_TEMP/age/age"
+          printf '%s\n' 'sheng firmware transfer check' | "$age" -r "$ARTIFACT_RECIPIENT" >/dev/null
           workspace="$RUNNER_TEMP/sheng-menu-firmware"
           bash prepare-sheng-latest.sh "$workspace"
           curl -fsSL --retry 3 https://raw.githubusercontent.com/SharkyWoA/UEFI-sheng/e7e41eade8b81c1d2c8e67955d0651e403ba3429/Include/BootResetCore.h \
@@ -176,7 +182,7 @@ jobs:
           ./unixnu build firmware --os macos-27 --uefi ../uefi-sheng
           fd="$workspace/uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
           test "$(stat -c %s "$fd")" = 3145728
-          age -r "$ARTIFACT_RECIPIENT" -o "$RUNNER_TEMP/SILICIUM_UEFI.fd.age" "$fd"
+          "$age" -r "$ARTIFACT_RECIPIENT" -o "$RUNNER_TEMP/SILICIUM_UEFI.fd.age" "$fd"
       - uses: actions/upload-artifact@v4
         with:
           name: sheng-native-menu-firmware
