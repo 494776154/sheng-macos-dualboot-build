@@ -56,3 +56,17 @@ git -C "$ufs" apply --check "$bundle/patches/sheng-ufs.patch"
 git -C "$ufs" apply "$bundle/patches/sheng-ufs.patch"
 python3 "$bundle/adapt-sheng-latest.py" "$core" "$device" "$uefi"
 python3 "$device/scripts/check-ath12k-exports.py"
+PYTHONPATH="$core/scripts" python3 - "$device/board.toml" <<'PY'
+from pathlib import Path
+import sys
+import tomllib
+
+from unixnu.profiles import merge
+
+board = tomllib.loads(Path(sys.argv[1]).read_text())
+profile = board['os_overrides']['macos-27.3-26C5035r']
+payload = merge(board, profile)['payload']
+if payload.get('panic_screen') is not False or payload.get('entry_probe_reset_delay'):
+    raise SystemExit('Unexpected entry probe in the resolved macOS payload')
+print('PASS: macOS payload skips the optional panic renderer and entry reset probe')
+PY

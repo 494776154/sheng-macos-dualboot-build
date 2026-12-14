@@ -43,7 +43,8 @@ profile = 'macos-27.3-26C5035r'
 payload = f'["os_overrides"."{profile}"."payload"]'
 start = source.index(payload)
 prefix, body = source[:start], source[start:]
-body = replace(body, '"timeout" = 1\n', '"timeout" = 90\n', path)
+# The current macOS kernel's padding is 15 bytes too small for the optional renderer.
+body = replace(body, '"timeout" = 1\n', '"timeout" = 90\n"panic_screen" = false\n', path)
 body = replace(body, '"owned_memory_size" = "0x180000000"', '"owned_memory_size" = "0x280000000"', path)
 body = replace(body, '"data_gib" = 210', '"data_gib" = 730', path)
 body = replace(body, '"max_image_bytes" = 202375168', '"max_image_bytes" = 201326592', path)
