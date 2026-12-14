@@ -1,0 +1,65 @@
+"""Keep the validated Mac and HyperOS layout on the pinned upstream revisions."""
+from pathlib import Path
+import sys
+import tomllib
+
+core, device, uefi = map(Path, sys.argv[1:])
+
+
+def replace(source, old, new, path):
+    if source.count(old) != 1:
+        raise SystemExit(f'{path}: expected one source anchor: {old.splitlines()[0]}')
+    return source.replace(old, new)
+
+
+path = core / 'scripts/build-sheng-source-storage.py'
+source = path.read_text()
+anchor = "    objects, inputs = [], {}\n"
+updated = replace(source, anchor, """    root_partition = os.environ.get('UNIXNU_SHENG_ROOT_PARTITION', 'userdata')
+    if root_partition not in ('userdata', 'linux'):
+        parser.error('invalid ShengUfs root partition')
+""" + anchor, path)
+anchor = "        command = build.compile_command(record, source, output, includes, flags)\n"
+updated = replace(updated, anchor, anchor + '''        if root_partition == 'linux' and source.name in ('NativeUfs.cpp', 'SourceStorage.cpp'):
+            command.append('-DUNIXNU_SHENG_ROOT_PARTITION="linux"')
+''', path)
+path.write_text(updated)
+
+path = device / 'package/SourceStorage.cpp'
+source = path.read_text()
+anchor = '  if (!native_ufs_part_find("userdata", &lun, &part, &partBlocks)) { printf("ufsbench: no userdata\\n"); return; }'
+updated = replace(source, anchor, '''#ifndef UNIXNU_SHENG_ROOT_PARTITION
+#define UNIXNU_SHENG_ROOT_PARTITION "userdata"
+#endif
+  if (!native_ufs_part_find(UNIXNU_SHENG_ROOT_PARTITION, &lun, &part, &partBlocks)) {
+    printf("ufsbench: expected root partition is absent\\n");
+    return;
+  }''', path)
+path.write_text(updated)
+
+path = device / 'board.toml'
+source = path.read_text()
+profile = 'macos-27.3-26C5035r'
+payload = f'["os_overrides"."{profile}"."payload"]'
+start = source.index(payload)
+prefix, body = source[:start], source[start:]
+body = replace(body, '"timeout" = 1\n', '"timeout" = 90\n', path)
+body = replace(body, '"owned_memory_size" = "0x180000000"', '"owned_memory_size" = "0x280000000"', path)
+body = replace(body, '"data_gib" = 210', '"data_gib" = 730', path)
+body = replace(body, '"max_image_bytes" = 202375168', '"max_image_bytes" = 201326592', path)
+updated = prefix + body
+board = tomllib.loads(updated)
+build = board['os_overrides'][profile]['payload']
+assert build['adt']['owned_memory_size'] == '0x280000000'
+assert build['runtime']['data_gib'] == 730
+assert 'data-reset=1' in build['install']['confirm_args']
+assert 'data-reset=1' not in build['kernel_args'] and 'aks-sls=3' not in build['kernel_args']
+path.write_text(updated)
+
+path = uefi / 'Platforms/Xiaomi/shengPkg/Library/MemoryMapLib/MemoryMapLib.c'
+source = path.read_text()
+anchor = '  {"IPC_ROUTER_TOP", 0x00400000, 0x00100000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},'
+updated = replace(source, anchor, '''  {"GCC", 0x00100000, 0x00200000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+  {"UFS", 0x01D80000, 0x00010000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
+''' + anchor, path)
+path.write_text(updated)

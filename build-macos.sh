@@ -23,6 +23,7 @@ if [[ ! $UNIXNU_UNIQUE_CHIP_ID =~ ^[a-fA-F0-9]{16}$ || $UNIXNU_UNIQUE_CHIP_ID ==
     exit 1
 fi
 export UNIXNU_UNIQUE_CHIP_ID
+export UNIXNU_SHENG_ROOT_PARTITION=linux
 
 bash "$bundle/prepare-sources.sh" "$workspace"
 python3 - "$workspace/UniXNU" "$workspace/UniXNU-sheng" <<'PY'

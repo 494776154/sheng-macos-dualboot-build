@@ -1,4 +1,4 @@
-name: sheng macOS 48-page boot trial
+name: sheng latest upstream 10 GiB macOS
 
 on:
   workflow_dispatch:
@@ -50,7 +50,7 @@ jobs:
           age -d -i "$job_dir/identity" -o "$job_dir/data-730.dbr" "$job_dir/seed-input.dbr.age"
           cd "$job_dir"
           echo '796aa039919834032aeb20724447346d193dd1f9548333c0c9dc7925d9508417  data-730.dbr' | shasum -a 256 -c -
-      - name: Build the 48-page trial kernel and payload
+      - name: Build the latest upstream kernel and complete payload
         id: build
         env:
           BUILD_WORKSPACE: ${{ runner.temp }}/sheng-48page-${{ github.run_id }}-${{ github.run_attempt }}
@@ -63,25 +63,23 @@ jobs:
                 ! -s $UNIXNU_BOOT48_DATA_SEED || -z $UNIXNU_BOOT48_ROOT_POLICIES_B64 ]]; then
             exit 1
           fi
-          bash build-macos.sh "$BUILD_WORKSPACE" >"$RUNNER_TEMP/sheng-48page.log" 2>&1
+          bash build-macos.sh "$BUILD_WORKSPACE" >"$RUNNER_TEMP/sheng-latest.log" 2>&1
           target="$BUILD_WORKSPACE/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
-          mcopy -i "$target/payload/payload.img" '::/EFI/UniXNU/Payloads/kernel.macho' "$RUNNER_TEMP/kernel.macho"
-          mcopy -i "$target/payload/payload.img" '::/EFI/UniXNU/Payloads/kernel.macho.vroot' "$RUNNER_TEMP/kernel.macho.vroot"
           mkdir artifacts
-          tar -C "$RUNNER_TEMP" -cf - kernel.macho kernel.macho.vroot \
+          tar -C "$target/boot" -cf - boot.img \
             | zstd -T0 -3 \
-            | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-48page-kernel.tar.zst.age
+            | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-latest-10g-boot.tar.zst.age
       - name: Encrypt the build log
         if: ${{ always() && steps.build.outcome != 'skipped' }}
         run: |
-          if [[ -f "$RUNNER_TEMP/sheng-48page.log" ]]; then
+          if [[ -f "$RUNNER_TEMP/sheng-latest.log" ]]; then
             mkdir -p artifacts
-            age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-48page.log.age "$RUNNER_TEMP/sheng-48page.log"
+            age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-latest.log.age "$RUNNER_TEMP/sheng-latest.log"
           fi
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.build.outcome != 'skipped' }}
         with:
-          name: sheng-48page-trial
+          name: sheng-latest-10g-full-boot
           path: artifacts/*.age
           if-no-files-found: error
           retention-days: 2
