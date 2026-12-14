@@ -1,57 +1,50 @@
-name: sheng 10 GiB passwordless Data seed
+name: sheng cold-boot selector components
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  seed:
-    runs-on: macos-26
-    timeout-minutes: 25
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      ARTIFACT_RECIPIENT: ${{ vars.UNIXNU_ARTIFACT_RECIPIENT }}
-      GH_TOKEN: ${{ github.token }}
+  selector:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-      - name: Prepare APFS seed tooling
+      - name: Build and test ARM64 components
         run: |
-          brew install age
-          work="$RUNNER_TEMP/passwordless-seed"
-          mkdir -p "$work/tools/scripts" "$work/tools/drivers/DarwinBoot/Test"
-          core=8542980d02b4d2cc5c32ee3542de1760b2562aac
-          curl -fsSL --retry 3 "https://raw.githubusercontent.com/UniXNU/UniXNU/$core/scripts/seed-data-grow.py" -o "$work/tools/scripts/seed_data_grow.py"
-          curl -fsSL --retry 3 "https://raw.githubusercontent.com/UniXNU/DarwinBoot/5243c68ec332a227fe3680cd5da6d5a0e127035c/Test/packed_ramdisk.py" -o "$work/tools/drivers/DarwinBoot/Test/packed_ramdisk.py"
-      - name: Open the verified installation seed
-        env:
-          SEED_TRANSFER_KEY: ${{ secrets.UNIXNU_BOOT48_SEED_TRANSFER_KEY }}
-        run: |
-          work="$RUNNER_TEMP/passwordless-seed"
-          umask 077
-          test -n "$SEED_TRANSFER_KEY"
-          printf '%s\n' "$SEED_TRANSFER_KEY" > "$work/identity"
-          unset SEED_TRANSFER_KEY
-          trap 'rm -f "$work/identity"' EXIT
-          gh release download sheng-boot48-seed-input-20261213 --repo "$GITHUB_REPOSITORY" --pattern seed-input.dbr.age --dir "$work"
-          age -d -i "$work/identity" -o "$work/data-730.dbr" "$work/seed-input.dbr.age"
-      - name: Provision and verify empty-password Data seed
-        run: |
-          work="$RUNNER_TEMP/passwordless-seed"
-          sudo "$(command -v python3)" make-passwordless-data.py "$work/data-730.dbr" "$work/data-730-passwordless.dbr" "$work/tools"
-          [[ "$ARTIFACT_RECIPIENT" =~ ^age1[0-9a-z]+$ ]]
-          mkdir artifacts
-          age -r "$ARTIFACT_RECIPIENT" -o artifacts/data-730-passwordless.dbr.age "$work/data-730-passwordless.dbr"
-          shasum -a 256 "$work/data-730-passwordless.dbr" | cut -d' ' -f1 > artifacts/data-730-passwordless.sha256
+          cd boot-picker
+          mkdir out
+          clang -O2 -Wall -Wextra -Werror -shared -fPIC payload.c -o out/payload-test.so
+          python3 check-fdt.py out/payload-test.so
+          clang --target=aarch64-linux-gnu -c -fno-stack-protector -ffreestanding entry.S -o out/entry.o
+          clang --target=aarch64-linux-gnu -c -O2 -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-builtin -fno-unwind-tables -fno-asynchronous-unwind-tables payload.c -o out/payload.o
+          cat > out/link.ld <<'EOF'
+          ENTRY(PickerEntry)
+          SECTIONS {
+            . = 0;
+            .text : { *(.text.entry) *(.text*) }
+            .rodata : { *(.rodata*) }
+            /DISCARD/ : { *(.comment) *(.note*) }
+          }
+          EOF
+          ld.lld -static --no-undefined -T out/link.ld out/entry.o out/payload.o -o out/sheng-picker.elf
+          objcopy_tool=$(ls /usr/bin/llvm-objcopy* | sort -V | tail -n 1)
+          "$objcopy_tool" -O binary out/sheng-picker.elf out/sheng-picker.bin
+          git clone --filter=blob:none --sparse --branch edk2-stable202511 --depth 1 https://github.com/tianocore/edk2.git out/edk2
+          git -C out/edk2 sparse-checkout set MdePkg/Include
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/SharkyWoA/UEFI-sheng/e7e41eade8b81c1d2c8e67955d0651e403ba3429/Include/BootResetCore.h -o out/BootResetCore.h
+          clang --target=aarch64-pc-windows-msvc -c -O2 -Wall -Wextra -Werror -ffreestanding -fshort-wchar -fno-stack-protector -Iout -Iout/edk2/MdePkg/Include -Iout/edk2/MdePkg/Include/AArch64 hyperos-once.c -o out/hyperos-once.obj
+          lld-link /machine:arm64 /subsystem:efi_application /entry:HyperOsOnce /nodefaultlib /out:out/HyperOS.efi out/hyperos-once.obj
       - uses: actions/upload-artifact@v4
         with:
-          name: sheng-730g-passwordless-seed
-          path: artifacts/
+          name: sheng-cold-boot-selector-components
+          path: |
+            boot-picker/out/sheng-picker.bin
+            boot-picker/out/sheng-picker.elf
+            boot-picker/out/HyperOS.efi
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 7
