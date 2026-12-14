@@ -68,5 +68,9 @@ profile = board['os_overrides']['macos-27.3-26C5035r']
 payload = merge(board, profile)['payload']
 if payload.get('panic_screen') is not False or payload.get('entry_probe_reset_delay'):
     raise SystemExit('Unexpected entry probe in the resolved macOS payload')
+window_args = [arg for arg in payload['kernel_args'] if arg.startswith('window-auto=')]
+if window_args != ['window-auto=0'] or int(payload['adt']['owned_memory_size'], 0) != 10 << 30:
+    raise SystemExit('DarwinBoot must use the configured 10 GiB window')
 print('PASS: macOS payload skips the optional panic renderer and entry reset probe')
+print('PASS: DarwinBoot uses the configured 10 GiB window')
 PY

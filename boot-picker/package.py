@@ -59,17 +59,7 @@ def android_entry(image):
     raise ValueError('Stock ARM64 kernel entry branch was not recognized')
 
 
-def check_efi(image):
-    if image[:2] != b'MZ' or len(image) < 256:
-        raise ValueError('Missing EFI application')
-    pe = struct.unpack_from('<I', image, 60)[0]
-    if (pe + 94 > len(image) or image[pe:pe+4] != b'PE\0\0'
-            or struct.unpack_from('<H', image, pe+4)[0] != 0xaa64
-            or struct.unpack_from('<H', image, pe+24+68)[0] != 10):
-        raise ValueError('Expected an ARM64 EFI application')
-
-
-def menu_payload(m, payload, efi, folder, data_seed=None):
+def menu_payload(m, payload, folder, data_seed=None):
     path = folder / 'menu.fat'
     with path.open('xb') as f:
         for _, plain in m['boot_chunks'](payload):
@@ -85,7 +75,7 @@ def menu_payload(m, payload, efi, folder, data_seed=None):
         body, titles = re.subn(rb'(?m)^title\s*=\s*"Boot"[ \t]*(?=\r?$)', b'title = "macOS"', body)
         if (defaults, timeouts, titles) != (1, 1, 1):
             raise ValueError('Expected one default, timeout, and macOS title')
-        entry = b'[[entry]]\nid = "hyperos"\ntitle = "HyperOS"\ntype = "efi"\npath = "HyperOS.efi"\n\n'
+        entry = b'[[entry]]\nid = "hyperos"\ntitle = "HyperOS"\ntype = "action"\naction = "hyperos"\n\n'
         body = body.replace(b'[[entry]]', entry + b'[[entry]]', 1)
         result = tomllib.loads(body.decode())
         entries = {item['id']: item for item in result['entry']}
@@ -94,14 +84,12 @@ def menu_payload(m, payload, efi, folder, data_seed=None):
             raise ValueError('Data initialization is allowed only through its explicit confirmation')
         fs.remove(MENU)
         fs.writebytes(MENU, body)
-        fs.writebytes(ANDROID_EFI, efi)
         if data_seed is not None:
             seed = m['passwordless_seed'](data_seed)
             fs.remove(m['DATA_SEED'])
             fs.writebytes(m['DATA_SEED'], seed)
             before[m['DATA_SEED']] = hashlib.sha256(seed).digest()
     before[MENU] = hashlib.sha256(body).digest()
-    before[ANDROID_EFI] = hashlib.sha256(efi).digest()
     with m['PyFatFS'](str(path), read_only=True) as fs:
         if m['volume_digests'](fs) != before:
             raise ValueError('Unexpected change in macOS kernel, ADT, or Data files')
@@ -137,19 +125,16 @@ def build(args):
     shim = bytearray(args.shim.read_bytes())
     if not 56 <= len(shim) <= 16 * PAGE or shim[8:16] != PARAMS or any(shim[16:56]):
         raise ValueError('Unexpected sheng picker executable or parameter table')
-    efi = args.hyperos_efi.read_bytes()
-    check_efi(efi)
-
     helper = runpy.run_path(str(args.repack_helper))
     wrapper_path = args.repack_helper.resolve().parent.parent / 'package-sheng-cn-boot.py'
     wrapper = types.ModuleType('boot')
     exec(compile(wrapper_path.read_text(encoding='utf-16'), str(wrapper_path), 'exec'), wrapper.__dict__)
-    _, mac_kernel, mac_payload = wrapper.read_boot(args.macos)
-    _, fd, _ = wrapper.transport(mac_kernel)
-    if len(fd) != FD_SIZE:
-        raise ValueError('Expected the compatible 3 MiB sheng firmware')
+    _, _, mac_payload = wrapper.read_boot(args.macos)
+    fd = args.firmware.read_bytes()
+    if len(fd) != FD_SIZE or fd[40:44] != b'_FVH':
+        raise ValueError('Expected the 3 MiB sheng firmware with the HyperOS menu action')
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
-        payload = menu_payload(helper, mac_payload, efi, Path(tmp), args.data_seed)
+        payload = menu_payload(helper, mac_payload, Path(tmp), args.data_seed)
 
     stub_start = align(max(len(linux), struct.unpack_from('<Q', linux, 16)[0]))
     fd_start = stub_start + align(len(shim))
@@ -202,7 +187,7 @@ if __name__ == '__main__':
     parser.add_argument('--stock-sha256', help='explicit SHA-256 for a different stock HyperOS boot')
     parser.add_argument('--macos', type=Path, required=True)
     parser.add_argument('--shim', type=Path, required=True)
-    parser.add_argument('--hyperos-efi', type=Path, required=True)
+    parser.add_argument('--firmware', type=Path, required=True)
     parser.add_argument('--repack-helper', type=Path, required=True)
     parser.add_argument('--data-seed', type=Path, help='optional verified 730 GiB setup seed')
     parser.add_argument('--output', type=Path, required=True)

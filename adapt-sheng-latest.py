@@ -46,6 +46,9 @@ prefix, body = source[:start], source[start:]
 # The current macOS kernel's padding is 15 bytes too small for the optional renderer.
 body = replace(body, '"timeout" = 1\n', '"timeout" = 90\n"panic_screen" = false\n', path)
 body = replace(body, '"owned_memory_size" = "0x180000000"', '"owned_memory_size" = "0x280000000"', path)
+# DarwinBoot otherwise replaces the configured window with the full high bank.
+body = replace(body, '"kernel_args" = ["debug=0x14e",',
+               '"kernel_args" = ["window-auto=0", "debug=0x14e",', path)
 body = replace(body, '"data_gib" = 210', '"data_gib" = 730', path)
 body = replace(body, '"max_image_bytes" = 202375168', '"max_image_bytes" = 201326592', path)
 updated = prefix + body

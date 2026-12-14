@@ -7,6 +7,10 @@ on:
         description: Run source checks without building the macOS image
         type: boolean
         default: false
+      firmware_only:
+        description: Build the sheng firmware with the native HyperOS menu action
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -31,7 +35,7 @@ jobs:
 
   kernel:
     needs: preflight
-    if: ${{ inputs.preflight_only == false }}
+    if: ${{ !inputs.preflight_only && !inputs.firmware_only }}
     runs-on: macos-26
     timeout-minutes: 120
     defaults:
@@ -124,5 +128,52 @@ jobs:
         with:
           name: sheng-latest-10g-full-boot
           path: artifacts/*.age
+          if-no-files-found: error
+          retention-days: 2
+
+  menu-firmware:
+    needs: preflight
+    if: ${{ inputs.firmware_only && !inputs.preflight_only }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      ARTIFACT_RECIPIENT: ${{ vars.UNIXNU_ARTIFACT_RECIPIENT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Build the native dual-boot menu firmware
+        shell: bash
+        run: |
+          brew install dtc llvm@22 lld@22 age
+          workspace="$RUNNER_TEMP/sheng-menu-firmware"
+          bash prepare-sheng-latest.sh "$workspace"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/SharkyWoA/UEFI-sheng/e7e41eade8b81c1d2c8e67955d0651e403ba3429/Include/BootResetCore.h \
+            -o "$workspace/BootResetCore.h"
+          python3 boot-picker/prepare-native-menu.py "$workspace/UniXNU" "$workspace/BootResetCore.h"
+
+          toolchain="$workspace/toolchain"
+          mkdir "$toolchain"
+          for tool in clang llvm-lib llvm-rc; do
+            ln -s "$(brew --prefix llvm@22)/bin/$tool" "$toolchain/$tool"
+          done
+          ln -s "$(brew --prefix lld@22)/bin/lld-link" "$toolchain/lld-link"
+          export CLANG_BIN="$toolchain/"
+          cd "$workspace/UniXNU"
+          ./unixnu defconfig sheng_macos_defconfig -D ../UniXNU-sheng --os macos-27
+          ./unixnu build firmware --os macos-27 --uefi ../uefi-sheng
+          fd="$workspace/uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd"
+          test "$(stat -f %z "$fd")" = 3145728
+          age -r "$ARTIFACT_RECIPIENT" -o "$RUNNER_TEMP/SILICIUM_UEFI.fd.age" "$fd"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sheng-native-menu-firmware
+          path: ${{ runner.temp }}/SILICIUM_UEFI.fd.age
           if-no-files-found: error
           retention-days: 2
