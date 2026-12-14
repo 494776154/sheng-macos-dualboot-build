@@ -40,7 +40,12 @@ if [[ $(git -C "$wifi" rev-parse HEAD) != "$wifi_revision" ]]; then
     git -C "$wifi" fetch --depth 1 origin "$wifi_revision"
     git -C "$wifi" switch --detach FETCH_HEAD
 fi
+# UniXNU resolves submodules again during fetch and release.
+# Set the gitlink in the build checkout before those resolver passes.
+git -C "$device" add -- drivers/Ath12kWifi
+git -C "$device" submodule update --init --recursive -- drivers/Ath12kWifi
 [[ $(git -C "$wifi" rev-parse HEAD) == "$wifi_revision" ]]
+printf 'Using sheng Wi-Fi driver %s after submodule resolution\n' "$wifi_revision"
 python3 "$device/scripts/check-ath12k-exports.py"
 
 ufs="$device/drivers/ShengUfs"
