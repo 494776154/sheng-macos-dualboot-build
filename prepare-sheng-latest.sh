@@ -33,6 +33,16 @@ git -C "$core" submodule update --init --recursive --depth 1
 if [[ ! -e "$device/drivers/ShengUfs/.git" ]]; then
     git -C "$device" submodule update --init --recursive --depth 1
 fi
+# The merged sheng Wi-Fi consumer requires the companion driver ABI from PR 18.
+wifi="$device/drivers/Ath12kWifi"
+wifi_revision=1846d2db2bc0adba9ce5a3de7283a958544ef94c
+if [[ $(git -C "$wifi" rev-parse HEAD) != "$wifi_revision" ]]; then
+    git -C "$wifi" fetch --depth 1 origin "$wifi_revision"
+    git -C "$wifi" switch --detach FETCH_HEAD
+fi
+[[ $(git -C "$wifi" rev-parse HEAD) == "$wifi_revision" ]]
+python3 "$device/scripts/check-ath12k-exports.py"
+
 ufs="$device/drivers/ShengUfs"
 [[ $(git -C "$ufs" rev-parse HEAD) == 8f7ea0f20edef952a62233275c2e1ac659f281e2 ]]
 [[ $(git -C "$core/drivers/AdrenoMetal" rev-parse HEAD) == bfb49d4e7230e03898a51dea0d51c2ba79e69645 ]]

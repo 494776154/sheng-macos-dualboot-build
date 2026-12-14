@@ -72,6 +72,10 @@ jobs:
             if [[ -f "$runtime_log" ]]; then
               tail -n 400 "$runtime_log" >>"$RUNNER_TEMP/sheng-latest.log"
             fi
+            failed_log=$(sed -n 's/^.*full log: //p' "$RUNNER_TEMP/sheng-latest.log" | tail -n 1)
+            if [[ "$failed_log" == "$target"/logs/* && "$failed_log" != "$runtime_log" && -f "$failed_log" ]]; then
+              tail -n 250 "$failed_log" >>"$RUNNER_TEMP/sheng-latest.log"
+            fi
             plugin="$target/tree/build/adreno-metal-plugin-macos27"
             if [[ -f "$plugin/NativeAdrenoMetal.map" && -f "$plugin/NativeAdrenoMetal.bundle/Contents/MacOS/NativeAdrenoMetal" ]]; then
               mkdir -p artifacts
