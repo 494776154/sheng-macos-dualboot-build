@@ -59,7 +59,7 @@ def android_entry(image):
     raise ValueError('Stock ARM64 kernel entry branch was not recognized')
 
 
-def menu_payload(m, payload, folder, data_seed=None):
+def menu_payload(m, payload, folder, data_seed=None, gl_vt=False):
     path = folder / 'menu.fat'
     with path.open('xb') as f:
         for _, plain in m['boot_chunks'](payload):
@@ -77,6 +77,28 @@ def menu_payload(m, payload, folder, data_seed=None):
             raise ValueError('Expected one default, timeout, and macOS title')
         entry = b'[[entry]]\nid = "hyperos"\ntitle = "HyperOS"\ntype = "action"\naction = "hyperos"\n\n'
         body = body.replace(b'[[entry]]', entry + b'[[entry]]', 1)
+        if gl_vt:
+            normal = config['entry'][0]
+            args = normal['args'].split()
+            if (normal['id'] != 'xnu' or not {'window-auto=0', 'dpu-scanout=2'} <= set(args)
+                    or any(arg.startswith('vt-paravirt=') for arg in args)
+                    or before[m['DATA_SEED']].hex() != m['DATA_SEED_SHA256'] or data_seed is not None):
+                raise ValueError('Expected the installed 730 GiB profile and fixed display settings')
+            expected = tomllib.loads(body.decode())
+            body = body.replace(b'window-auto=0 ', b'window-auto=0 vt-paravirt=0 ', 1)
+            expected['entry'][1]['args'] = normal['args'].replace('window-auto=0 ', 'window-auto=0 vt-paravirt=0 ', 1)
+            if 'vt-paravirt=0' not in expected['entry'][1]['args'].split() or tomllib.loads(body.decode()) != expected:
+                raise ValueError('VT override must affect only the normal macOS entry')
+            kernel = fs.readbytes(m['KERNEL'])
+            old, new = b'\0IOGLBundleName\0', b'\0IOGLBundleTest\0'
+            if (kernel.count(old) != 1 or new in kernel
+                    or abs(kernel.index(old) - kernel.index(b'AppleMetalOpenGLRenderer')) >= 128
+                    or m['bootstrap_pages'](kernel) != [48, 48] or kernel.count(m['DATA_UUID']) != 1):
+                raise ValueError('Unexpected GL property, bootstrap page count or Data binding')
+            kernel = kernel.replace(old, new)
+            with fs.openbin(m['KERNEL'], 'r+') as stream:
+                stream.write(kernel)
+            before[m['KERNEL']] = hashlib.sha256(kernel).digest()
         result = tomllib.loads(body.decode())
         entries = {item['id']: item for item in result['entry']}
         if ('data-reset' in entries['xnu'].get('args', '')
@@ -134,7 +156,7 @@ def build(args):
     if len(fd) != FD_SIZE or fd[40:44] != b'_FVH':
         raise ValueError('Expected the 3 MiB sheng firmware with the HyperOS menu action')
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
-        payload = menu_payload(helper, mac_payload, Path(tmp), args.data_seed)
+        payload = menu_payload(helper, mac_payload, Path(tmp), args.data_seed, args.gl_vt)
 
     stub_start = align(max(len(linux), struct.unpack_from('<Q', linux, 16)[0]))
     fd_start = stub_start + align(len(shim))
@@ -190,5 +212,6 @@ if __name__ == '__main__':
     parser.add_argument('--firmware', type=Path, required=True)
     parser.add_argument('--repack-helper', type=Path, required=True)
     parser.add_argument('--data-seed', type=Path, help='optional verified 730 GiB setup seed')
+    parser.add_argument('--gl-vt', action='store_true', help='preserve the tested 48-page GL/VT compatibility settings')
     parser.add_argument('--output', type=Path, required=True)
     build(parser.parse_args())
