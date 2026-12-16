@@ -121,23 +121,29 @@ source = path.read_text()
 anchor = "keep.add('_nw_wifi_set_platform')\n"
 path.write_text(replace(source, anchor, anchor + "keep.add('_nw_wifi_country_get')\n", path))
 
-# The pinned Bluetooth driver has no optional AWDL channel-6 callback.
-# A weak import still leaves an unresolved reference in the ARM64e kernel link.
-path = device / 'package/WifiAwdl.cpp'
+# QcaBluetooth is single-executor. AWDL publishes only its latest channel-6
+# state. Apply it on the Bluetooth worker before processing HCI traffic.
+path = device / 'package/BluetoothProbe.cpp'
 source = path.read_text()
-source = replace(source,
-                 'extern "C" void sheng_bt_set_awdl_coex(int active) __attribute__((weak_import));\n',
-                 '', path)
-source = replace(source, '''void onAwdlBtCoexChanged(int ch6_active) {
-  if (sheng_bt_set_awdl_coex) sheng_bt_set_awdl_coex(ch6_active);
+anchor = 'extern "C" volatile uint32_t native_wifi_stats[29];\n'
+source = replace(source, anchor, anchor + '''static uint32_t awdlCoexActive;
+extern "C" void sheng_bt_set_awdl_coex(int active) {
+    __atomic_store_n(&awdlCoexActive, active != 0, __ATOMIC_RELAXED);
 }
-
-''', '', path)
-source = replace(source, '  onAwdlBtCoexChanged,\n', '  nullptr,\n', path)
-source = replace(source, '''// nw_wifi_awdl_* ABI, propagates ch 6 BT coexistence to QcaBluetooth, and
-''', '''// nw_wifi_awdl_* ABI and
 ''', path)
-path.write_text(source)
+anchor = '            uint8_t tx[2048];size_t room=qbt_transmit_capacity(bt.core);\n'
+path.write_text(replace(source, anchor, '''            qbt_set_wifi_coex(bt.core, __atomic_load_n(&awdlCoexActive, __ATOMIC_RELAXED));
+''' + anchor, path))
+
+# The pinned sheng and Adreno740 revisions lack these optional hooks.
+# Static ARM64e kernel links cannot leave even weak imports unresolved.
+path = device / 'scripts/build-gop-legacy-display-27.py'
+anchor = 'extern "C" void boot_progress_cancel_scanout(void) {}\n'
+path.write_text(replace(path.read_text(), anchor, anchor + '''extern "C" void sheng_gpu_note_display_wait(void) {}
+extern "C" void sheng_display_standby_notify(bool) {}
+extern "C" void sheng_display_standby_wait_awake(void) {}
+extern "C" bool native_adreno_ring_done_lockfree(uint32_t[2], uint32_t *) {return false;}
+''', path))
 
 
 def wifi_calls(path):

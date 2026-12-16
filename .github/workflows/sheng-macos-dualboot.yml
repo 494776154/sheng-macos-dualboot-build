@@ -26,12 +26,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify the pinned source and Wi-Fi interfaces
+      - name: Verify pinned sources, display and wireless interfaces
         run: |
           workspace="$RUNNER_TEMP/sheng-preflight"
           bash prepare-sheng-latest.sh "$workspace"
           python3 check-sheng-wifi-abi.py "$workspace/UniXNU-sheng"
           python3 "$workspace/UniXNU-sheng/scripts/check-wifi-awdl-host.py"
+          python3 "$workspace/UniXNU-sheng/drivers/QcaBluetooth/tools/test-coex.py"
+          python3 "$workspace/UniXNU/drivers/GopFramebuffer/Test/check-color-matrix.py"
+          python3 "$workspace/UniXNU/drivers/GopFramebuffer/Test/check-scaled-swap.py"
           python3 "$workspace/UniXNU/scripts/test-rust-pac-rewrite.py"
 
   kernel:

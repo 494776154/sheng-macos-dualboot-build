@@ -33,19 +33,22 @@ git -C "$core" submodule update --init --recursive --depth 1
 if [[ ! -e "$device/drivers/ShengUfs/.git" ]]; then
     git -C "$device" submodule update --init --recursive --depth 1
 fi
-# The merged sheng Wi-Fi consumer requires the companion driver ABI from PR 18.
-wifi="$device/drivers/Ath12kWifi"
-wifi_revision=1846d2db2bc0adba9ce5a3de7283a958544ef94c
-if [[ $(git -C "$wifi" rev-parse HEAD) != "$wifi_revision" ]]; then
-    git -C "$wifi" fetch --depth 1 origin "$wifi_revision"
-    git -C "$wifi" switch --detach FETCH_HEAD
-fi
-# UniXNU resolves submodules again during fetch and release.
-# Set the gitlink in the build checkout before those resolver passes.
-git -C "$device" add -- drivers/Ath12kWifi
-git -C "$device" submodule update --init --recursive -- drivers/Ath12kWifi
-[[ $(git -C "$wifi" rev-parse HEAD) == "$wifi_revision" ]]
-printf 'Using sheng Wi-Fi driver %s after submodule resolution\n' "$wifi_revision"
+# Stage the gitlinks so the fetch and release resolver passes keep these pins.
+pin_driver() {
+    local root=$1 name=$2 revision=$3
+    local path="$root/drivers/$name"
+    if [[ $(git -C "$path" rev-parse HEAD) != "$revision" ]]; then
+        git -C "$path" fetch --depth 1 origin "$revision"
+        git -C "$path" switch --detach FETCH_HEAD
+    fi
+    git -C "$root" add -- "drivers/$name"
+    git -C "$root" submodule update --init --recursive -- "drivers/$name"
+    [[ $(git -C "$path" rev-parse HEAD) == "$revision" ]]
+    printf 'Using %s %s after submodule resolution\n' "$name" "$revision"
+}
+pin_driver "$device" Ath12kWifi 1846d2db2bc0adba9ce5a3de7283a958544ef94c
+pin_driver "$device" QcaBluetooth 745fa8722f8c65e7f63bdd84e4158e7d58d7bfcd
+pin_driver "$core" GopFramebuffer f39d82b40cab5a77c9f54c78585e58a6b46dc28e
 
 ufs="$device/drivers/ShengUfs"
 [[ $(git -C "$ufs" rev-parse HEAD) == 8f7ea0f20edef952a62233275c2e1ac659f281e2 ]]
