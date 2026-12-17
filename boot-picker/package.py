@@ -1,6 +1,7 @@
 """Build a sheng test boot image from the stock Android boot and a UniXNU image."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import re
 import runpy
@@ -59,7 +60,7 @@ def android_entry(image):
     raise ValueError('Stock ARM64 kernel entry branch was not recognized')
 
 
-def menu_payload(m, payload, folder, data_seed=None, gl_vt=False):
+def menu_payload(m, payload, folder, data_seed=None, gl_vt=False, kernel_dir=None):
     path = folder / 'menu.fat'
     with path.open('xb') as f:
         for _, plain in m['boot_chunks'](payload):
@@ -89,15 +90,32 @@ def menu_payload(m, payload, folder, data_seed=None, gl_vt=False):
             expected['entry'][1]['args'] = normal['args'].replace('window-auto=0 ', 'window-auto=0 vt-paravirt=0 ', 1)
             if 'vt-paravirt=0' not in expected['entry'][1]['args'].split() or tomllib.loads(body.decode()) != expected:
                 raise ValueError('VT override must affect only the normal macOS entry')
-            kernel = fs.readbytes(m['KERNEL'])
+            if kernel_dir is None:
+                kernel = fs.readbytes(m['KERNEL'])
+            else:
+                kernel = (kernel_dir / 'kernel/kernel.macho').read_bytes()
+                record = json.loads((kernel_dir / 'kernel/kernel.json').read_text())
+                policy = (kernel_dir / 'tree/build/sheng-source-storage/root-policies.bin').read_bytes()
+                if (record['candidate_sha256'] != sha(kernel)
+                        or record['adreno_abi_sha256'] != '055e552912dc5ca9da76e8ad3fbe6eabbe0adf05364bb9611dc4c7790ab2a4b0'
+                        or policy != fs.readbytes(m['ROOT_POLICY'])):
+                    raise ValueError('Kernel digest, GPU ABI or signed root policy mismatch')
+                offset = struct.unpack_from('<Q', policy, 32)[0] + 120
+                if not any(hashlib.sha256(kernel[p.start():p.start()+395]).digest() == policy[offset:offset+32]
+                           for p in re.finditer(b'VROOTKEY', kernel)):
+                    raise ValueError('Kernel lacks the installed trust anchor')
             old, new = b'\0IOGLBundleName\0', b'\0IOGLBundleTest\0'
             if (kernel.count(old) != 1 or new in kernel
                     or abs(kernel.index(old) - kernel.index(b'AppleMetalOpenGLRenderer')) >= 128
                     or m['bootstrap_pages'](kernel) != [48, 48] or kernel.count(m['DATA_UUID']) != 1):
                 raise ValueError('Unexpected GL property, bootstrap page count or Data binding')
             kernel = kernel.replace(old, new)
-            with fs.openbin(m['KERNEL'], 'r+') as stream:
-                stream.write(kernel)
+            if kernel_dir is not None:
+                fs.remove(m['KERNEL'])
+                fs.writebytes(m['KERNEL'], kernel)
+            else:
+                with fs.openbin(m['KERNEL'], 'r+') as stream:
+                    stream.write(kernel)
             before[m['KERNEL']] = hashlib.sha256(kernel).digest()
         result = tomllib.loads(body.decode())
         entries = {item['id']: item for item in result['entry']}
@@ -156,7 +174,7 @@ def build(args):
     if len(fd) != FD_SIZE or fd[40:44] != b'_FVH':
         raise ValueError('Expected the 3 MiB sheng firmware with the HyperOS menu action')
     with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
-        payload = menu_payload(helper, mac_payload, Path(tmp), args.data_seed, args.gl_vt)
+        payload = menu_payload(helper, mac_payload, Path(tmp), args.data_seed, args.gl_vt, args.kernel_dir)
 
     stub_start = align(max(len(linux), struct.unpack_from('<Q', linux, 16)[0]))
     fd_start = stub_start + align(len(shim))
@@ -213,5 +231,9 @@ if __name__ == '__main__':
     parser.add_argument('--repack-helper', type=Path, required=True)
     parser.add_argument('--data-seed', type=Path, help='optional verified 730 GiB setup seed')
     parser.add_argument('--gl-vt', action='store_true', help='preserve the tested 48-page GL/VT compatibility settings')
+    parser.add_argument('--kernel-dir', type=Path, help='extracted Codemagic kernel artifact for the installed GL/VT payload')
     parser.add_argument('--output', type=Path, required=True)
-    build(parser.parse_args())
+    args = parser.parse_args()
+    if args.kernel_dir and (not args.gl_vt or sha(args.macos.read_bytes()) != '5955e538e2e726751d952e9b7526ed1f805fe6cbb76bfb958c022fb02ea4a506'):
+        parser.error('--kernel-dir requires --gl-vt and the verified fixed-window payload')
+    build(args)
