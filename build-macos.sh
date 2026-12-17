@@ -121,6 +121,8 @@ record = json.loads((target / 'kernel/kernel.json').read_text())
 sha = hashlib.sha256(kernel).hexdigest()
 if record['candidate_sha256'] != sha or kernel.count(b'2F830E08-150C-4F4E-B92B-B456FB71E467') != 1:
     raise SystemExit('Prelinked kernel digest or Data UUID mismatch')
+if record['adreno_abi_sha256'] != '055e552912dc5ca9da76e8ad3fbe6eabbe0adf05364bb9611dc4c7790ab2a4b0':
+    raise SystemExit('Kernel ABI differs from the installed Adreno GPU addon')
 storage = target / 'tree/build/sheng-source-storage'
 if '-DUNIXNU_SHENG_ROOT_PARTITION="linux"' not in json.loads((storage / 'NativeUfs.command.json').read_text()):
     raise SystemExit('Unexpected storage target')

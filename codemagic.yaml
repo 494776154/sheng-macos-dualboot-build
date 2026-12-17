@@ -68,6 +68,7 @@ workflows:
           fi
           tar -C "$target" -cf - kernel/kernel.macho kernel/kernel.json \
             tree/build/sheng-source-storage/root-policies.bin \
-            | zstd -T0 -3 | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-kernel.tar.zst.age
+            | zstd -T0 -3 | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-kernel.tar.zst.age.part
+          mv artifacts/sheng-kernel.tar.zst.age.part artifacts/sheng-kernel.tar.zst.age
     artifacts:
       - artifacts/*.age
