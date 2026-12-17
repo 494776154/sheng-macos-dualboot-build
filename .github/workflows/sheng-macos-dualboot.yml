@@ -16,32 +16,10 @@ permissions:
   contents: write
 
 jobs:
-  preflight:
+  kernel:
     if: ${{ !inputs.firmware_only }}
     runs-on: macos-26
-    timeout-minutes: 8
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Verify pinned sources, display and wireless interfaces
-        run: |
-          workspace="$RUNNER_TEMP/sheng-preflight"
-          bash prepare-sheng-latest.sh "$workspace"
-          python3 check-sheng-wifi-abi.py "$workspace/UniXNU-sheng"
-          python3 "$workspace/UniXNU-sheng/scripts/check-wifi-awdl-host.py"
-          python3 "$workspace/UniXNU-sheng/drivers/QcaBluetooth/tools/test-coex.py"
-          python3 "$workspace/UniXNU/drivers/GopFramebuffer/Test/check-color-matrix.py"
-          python3 "$workspace/UniXNU/drivers/GopFramebuffer/Test/check-scaled-swap.py"
-          python3 "$workspace/UniXNU/scripts/test-rust-pac-rewrite.py"
-
-  kernel:
-    needs: preflight
-    if: ${{ !inputs.preflight_only && !inputs.firmware_only }}
-    runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 128
     defaults:
       run:
         shell: bash
@@ -53,10 +31,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify pinned sources, display and wireless interfaces
+        timeout-minutes: 8
+        run: |
+          workspace="$RUNNER_TEMP/sheng-preflight"
+          bash prepare-sheng-latest.sh "$workspace"
+          python3 check-sheng-wifi-abi.py "$workspace/UniXNU-sheng"
+          python3 "$workspace/UniXNU-sheng/scripts/check-wifi-awdl-host.py"
+          python3 "$workspace/UniXNU-sheng/drivers/QcaBluetooth/tools/test-coex.py"
+          python3 "$workspace/UniXNU/drivers/GopFramebuffer/Test/check-color-matrix.py"
+          python3 "$workspace/UniXNU/drivers/GopFramebuffer/Test/check-scaled-swap.py"
+          python3 "$workspace/UniXNU-sheng/scripts/check-display-standby-host.py"
+          python3 "$workspace/UniXNU/drivers/ArmCpu/tools/check-sleep-host.py"
+          python3 "$workspace/UniXNU/scripts/test-rust-pac-rewrite.py"
       - uses: actions/setup-python@v5
+        if: ${{ !inputs.preflight_only }}
         with:
           python-version: '3.14'
       - name: Install the pinned build dependencies
+        if: ${{ !inputs.preflight_only }}
         run: |
           brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc \
             spirv-tools bison pkgconf rustup unifdef openssl@3 zstd age blacktop/tap/ipsw
@@ -67,6 +60,7 @@ jobs:
             echo "$(brew --prefix bison)/bin"
           } >> "$GITHUB_PATH"
       - name: Restore the verified 730 GiB installation seed
+        if: ${{ !inputs.preflight_only }}
         env:
           GH_TOKEN: ${{ github.token }}
           SEED_TRANSFER_KEY: ${{ secrets.UNIXNU_BOOT48_SEED_TRANSFER_KEY }}
@@ -84,6 +78,7 @@ jobs:
           cd "$job_dir"
           echo '796aa039919834032aeb20724447346d193dd1f9548333c0c9dc7925d9508417  data-730.dbr' | shasum -a 256 -c -
       - name: Build the latest upstream kernel and complete payload
+        if: ${{ !inputs.preflight_only }}
         id: build
         env:
           BUILD_WORKSPACE: ${{ runner.temp }}/sheng-48page-${{ github.run_id }}-${{ github.run_attempt }}

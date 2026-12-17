@@ -27,36 +27,41 @@ checkout() {
 }
 
 checkout "$core" UniXNU 46e733132a52b16fb92f12802cfbe244814e6f2b
-checkout "$device" UniXNU-sheng 639d6a008625ea9c47c5f1f59cc43bbc1641c5fb
+checkout "$device" UniXNU-sheng d2e65cc112bf0b4d3e9637c8610b33b0e306f77d
 checkout "$uefi" uefi-sheng e0dcc1144a02979a356271fa620bddb945475460
 git -C "$core" submodule update --init --recursive --depth 1
 if [[ ! -e "$device/drivers/ShengUfs/.git" ]]; then
     git -C "$device" submodule update --init --recursive --depth 1
 fi
 # Stage the gitlinks so the fetch and release resolver passes keep these pins.
-pin_driver() {
+pin_component() {
     local root=$1 name=$2 revision=$3
-    local path="$root/drivers/$name"
+    local path="$root/$name"
     if [[ $(git -C "$path" rev-parse HEAD) != "$revision" ]]; then
         git -C "$path" fetch --depth 1 origin "$revision"
         git -C "$path" switch --detach FETCH_HEAD
     fi
-    git -C "$root" add -- "drivers/$name"
-    git -C "$root" submodule update --init --recursive -- "drivers/$name"
+    git -C "$root" add -- "$name"
+    git -C "$root" submodule update --init --recursive -- "$name"
     [[ $(git -C "$path" rev-parse HEAD) == "$revision" ]]
     printf 'Using %s %s after submodule resolution\n' "$name" "$revision"
 }
-pin_driver "$device" Ath12kWifi 1846d2db2bc0adba9ce5a3de7283a958544ef94c
-pin_driver "$device" QcaBluetooth 745fa8722f8c65e7f63bdd84e4158e7d58d7bfcd
-pin_driver "$core" GopFramebuffer f39d82b40cab5a77c9f54c78585e58a6b46dc28e
+pin_component "$device" drivers/Ath12kWifi 9b1a49c5b6590898cdbc332803669d9592a8a15f
+pin_component "$device" drivers/QcaBluetooth 745fa8722f8c65e7f63bdd84e4158e7d58d7bfcd
+pin_component "$device" drivers/ShengUfs d5fd32be6ec019e2dc08d7057e8d857f8d64c87f
+pin_component "$core" drivers/GopFramebuffer 85d08736a8c1015dfd031723e4c70ed682d20f7d
+pin_component "$core" drivers/ArmCpu d60634489d2e9d03c9dd9b6ed3f86b78716769ca
+pin_component "$core" drivers/RamBlock 847e7207056bd9d2b93543b43cc272fdf6ebf57d
+pin_component "$core" drivers/Adreno740 5c79c4f4097b2acf7f0cf0d93f774d39a4fa677e
+pin_component "$core" kits/ArmSmmu4K 07cc0d00fde56a0c7623f32204ad83d7123d2ad8
 
 ufs="$device/drivers/ShengUfs"
-[[ $(git -C "$ufs" rev-parse HEAD) == 8f7ea0f20edef952a62233275c2e1ac659f281e2 ]]
 [[ $(git -C "$core/drivers/AdrenoMetal" rev-parse HEAD) == bfb49d4e7230e03898a51dea0d51c2ba79e69645 ]]
 [[ $(git -C "$core/drivers/DarwinBoot" rev-parse HEAD) == 59fcf5d493a579d1a8a81b758a06686ff23f3910 ]]
 
-git -C "$ufs" apply --check "$bundle/patches/sheng-ufs.patch"
-git -C "$ufs" apply "$bundle/patches/sheng-ufs.patch"
+# The shared partition patch also contains a README hunk for older ShengUfs.
+git -C "$ufs" apply --check --exclude=README.md "$bundle/patches/sheng-ufs.patch"
+git -C "$ufs" apply --exclude=README.md "$bundle/patches/sheng-ufs.patch"
 python3 "$bundle/adapt-sheng-latest.py" "$core" "$device" "$uefi"
 python3 "$device/scripts/check-ath12k-exports.py"
 PYTHONPATH="$core/scripts" python3 - "$device/board.toml" <<'PY'

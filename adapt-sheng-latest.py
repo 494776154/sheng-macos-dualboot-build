@@ -135,14 +135,20 @@ anchor = '            uint8_t tx[2048];size_t room=qbt_transmit_capacity(bt.core
 path.write_text(replace(source, anchor, '''            qbt_set_wifi_coex(bt.core, __atomic_load_n(&awdlCoexActive, __ATOMIC_RELAXED));
 ''' + anchor, path))
 
-# The pinned sheng and Adreno740 revisions lack these optional hooks.
-# Static ARM64e kernel links cannot leave even weak imports unresolved.
+# Static ARM64e links cannot leave optional imports unresolved. Preserve the
+# normal fence path and the absent-hook behaviour for unimplemented PM events.
 path = device / 'scripts/build-gop-legacy-display-27.py'
 anchor = 'extern "C" void boot_progress_cancel_scanout(void) {}\n'
-path.write_text(replace(path.read_text(), anchor, anchor + '''extern "C" void sheng_gpu_note_display_wait(void) {}
-extern "C" void sheng_display_standby_notify(bool) {}
-extern "C" void sheng_display_standby_wait_awake(void) {}
-extern "C" bool native_adreno_ring_done_lockfree(uint32_t[2], uint32_t *) {return false;}
+path.write_text(replace(path.read_text(), anchor, anchor + '''extern "C" {
+bool native_adreno_ring_done_lockfree(uint32_t[2], uint32_t *) {return false;}
+void sheng_audio_sleep_quiesce(void) {}
+void sheng_bt_sleep_quiesce(void) {}
+void sheng_battery_charge_limit_refresh(void) {}
+void sheng_kb_backlight_apply(uint32_t) {}
+void sheng_wifi_awdl_panel_power(int) {}
+volatile uint32_t sheng_sched_low_power = 0;
+volatile uint32_t sheng_audio_mic_active = 0;
+}
 ''', path))
 
 
