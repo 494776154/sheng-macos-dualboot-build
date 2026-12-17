@@ -14,7 +14,11 @@ fi
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode_26.6.app/Contents/Developer}
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'
 xcodebuild -version
-for tool in aea hdiutil diskutil dtc fdtget fdtput mformat mcopy ipsw; do
+tools=(dtc fdtget fdtput mformat mcopy compression_tool)
+if ! $kernel_only; then
+    tools+=(aea hdiutil diskutil ipsw)
+fi
+for tool in "${tools[@]}"; do
     command -v "$tool" >/dev/null || { printf 'Missing build tool: %s\n' "$tool" >&2; exit 1; }
 done
 

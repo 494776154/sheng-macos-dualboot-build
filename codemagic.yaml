@@ -45,7 +45,7 @@ workflows:
           xcodebuild -version
           python3 -c 'import tomllib'
           brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc \
-            spirv-tools bison pkgconf unifdef openssl@3 zstd age blacktop/tap/ipsw
+            spirv-tools bison pkgconf unifdef openssl@3 zstd age
           command -v rustup || brew install rustup
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
       - name: Compile and prelink the sheng kernel
