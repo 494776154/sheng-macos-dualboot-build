@@ -6,7 +6,11 @@ if [[ $(uname -s) != Darwin ]]; then
     exit 1
 fi
 bundle=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-workspace=${1:?Usage: bash build-macos.sh BUILD_WORKSPACE}
+workspace=${1:?Usage: bash build-macos.sh BUILD_WORKSPACE [--kernel-only]}
+kernel_only=false
+if [[ ${2:-} == --kernel-only ]]; then
+    kernel_only=true
+fi
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode_26.6.app/Contents/Developer}
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'
 xcodebuild -version
@@ -14,11 +18,11 @@ for tool in aea hdiutil diskutil dtc fdtget fdtput mformat mcopy ipsw; do
     command -v "$tool" >/dev/null || { printf 'Missing build tool: %s\n' "$tool" >&2; exit 1; }
 done
 
-if [[ -z ${UNIXNU_UNIQUE_CHIP_ID:-} ]]; then
+if ! $kernel_only && [[ -z ${UNIXNU_UNIQUE_CHIP_ID:-} ]]; then
     read -rsp 'Platform seed (16 hex digits from fastboot getvar cpuid): ' UNIXNU_UNIQUE_CHIP_ID
     printf '\n'
 fi
-if [[ ! $UNIXNU_UNIQUE_CHIP_ID =~ ^[a-fA-F0-9]{16}$ || $UNIXNU_UNIQUE_CHIP_ID == 0000000000000000 ]]; then
+if ! $kernel_only && [[ ! $UNIXNU_UNIQUE_CHIP_ID =~ ^[a-fA-F0-9]{16}$ || $UNIXNU_UNIQUE_CHIP_ID == 0000000000000000 ]]; then
     printf 'Platform seed must contain the complete nonzero 16-digit CPUID.\n' >&2
     exit 1
 fi
@@ -68,8 +72,10 @@ for offset, name in enumerate(('OS', 'SystemOS', 'App')):
 PY
 cd "$workspace/UniXNU"
 target=out/sheng/macos-27.3-26C5035r/sheng_macos
-mkdir -p "$target/runtime"
-install -m 600 "${UNIXNU_BOOT48_DATA_SEED:?Verified 730 GiB Data seed required}" "$target/runtime/data.dbr"
+if ! $kernel_only; then
+    mkdir -p "$target/runtime"
+    install -m 600 "${UNIXNU_BOOT48_DATA_SEED:?Verified 730 GiB Data seed required}" "$target/runtime/data.dbr"
+fi
 
 if [[ -z ${CLANG_BIN:-} ]]; then
     llvm=$(brew --prefix llvm@22)
@@ -85,6 +91,43 @@ fi
 ./unixnu defconfig sheng_macos_defconfig -D ../UniXNU-sheng --os macos-27
 ./unixnu fetch --os macos-27
 python3 "$bundle/pin-wifi-freebsd.py" ../UniXNU-sheng/drivers/Ath12kWifi
+if $kernel_only; then
+    # Reuse the installed ADT, Data seed, and GPU addon during local packaging.
+    python3 ../UniXNU-sheng/scripts/extract-files.py --device ../UniXNU-sheng
+    python3 ../UniXNU-sheng/drivers/Ath12kWifi/tools/fetch-sources.py
+    python3 - "$target/.config" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+config, count = re.subn(r'^CONFIG_XNU_OWNER_DATA_VOLUME_UUID=.*$',
+                       'CONFIG_XNU_OWNER_DATA_VOLUME_UUID="2F830E08-150C-4F4E-B92B-B456FB71E467"',
+                       path.read_text(), flags=re.M)
+if count != 1:
+    raise SystemExit('Expected a single Data volume setting')
+path.write_text(config)
+PY
+    ./unixnu build kernel -D ../UniXNU-sheng --os macos-27
+    python3 - "$target" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+target = Path(sys.argv[1])
+kernel = (target / 'kernel/kernel.macho').read_bytes()
+record = json.loads((target / 'kernel/kernel.json').read_text())
+sha = hashlib.sha256(kernel).hexdigest()
+if record['candidate_sha256'] != sha or kernel.count(b'2F830E08-150C-4F4E-B92B-B456FB71E467') != 1:
+    raise SystemExit('Prelinked kernel digest or Data UUID mismatch')
+storage = target / 'tree/build/sheng-source-storage'
+if '-DUNIXNU_SHENG_ROOT_PARTITION="linux"' not in json.loads((storage / 'NativeUfs.command.json').read_text()):
+    raise SystemExit('Unexpected storage target')
+print(f'== kernel.macho: {len(kernel)} bytes sha256 {sha}')
+PY
+    exit 0
+fi
 python3 ../UniXNU-sheng/scripts/prepare-macos-install.py --reuse-policies
 ../UniXNU-sheng/scripts/package.sh --os macos-27 --uefi ../uefi-sheng
 python3 - "$target" <<'PY'

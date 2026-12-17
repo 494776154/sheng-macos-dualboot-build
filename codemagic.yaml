@@ -1,0 +1,73 @@
+workflows:
+  sheng-check:
+    name: Sheng - macOS preflight
+    instance_type: mac_mini_m2
+    max_build_duration: 15
+    environment:
+      xcode: "26.6"
+    scripts:
+      - name: Check Xcode and the pinned drivers
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          python3 -c 'import tomllib'
+          df -h .
+          workspace="$CM_BUILD_DIR/check"
+          bash prepare-sheng-latest.sh "$workspace"
+          python3 check-sheng-wifi-abi.py "$workspace/UniXNU-sheng"
+          python3 "$workspace/UniXNU-sheng/scripts/check-wifi-awdl-host.py"
+          python3 "$workspace/UniXNU-sheng/drivers/QcaBluetooth/tools/test-coex.py"
+          python3 "$workspace/UniXNU/drivers/GopFramebuffer/Test/check-color-matrix.py"
+          python3 "$workspace/UniXNU/drivers/GopFramebuffer/Test/check-scaled-swap.py"
+          python3 "$workspace/UniXNU-sheng/scripts/check-display-standby-host.py"
+          python3 "$workspace/UniXNU/drivers/ArmCpu/tools/check-sleep-host.py"
+          python3 "$workspace/UniXNU/scripts/test-rust-pac-rewrite.py"
+  sheng-kernel:
+    name: Sheng - macOS 27.3 kernel
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: "26.6"
+      groups:
+        - sheng_build
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        UNIXNU_IPSW_JOBS: "16"
+    scripts:
+      - name: Prepare macOS build tools
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          test -n "${UNIXNU_BOOT48_ROOT_POLICIES_B64:-}"
+          [[ ${ARTIFACT_RECIPIENT:-} =~ ^age1[0-9a-z]+$ ]]
+          xcodebuild -version
+          python3 -c 'import tomllib'
+          brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc \
+            spirv-tools bison pkgconf unifdef openssl@3 zstd age blacktop/tap/ipsw
+          command -v rustup || brew install rustup
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src
+      - name: Compile and prelink the sheng kernel
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          umask 077
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          export PATH="$HOME/.cargo/bin:$(brew --prefix bison)/bin:$PATH"
+          workspace="$CM_BUILD_DIR/build-sheng"
+          target="$workspace/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
+          mkdir -p artifacts
+          log="$CM_BUILD_DIR/sheng.log"
+          trap 'age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng.log.age "$log"' EXIT
+          if ! bash build-macos.sh "$workspace" --kernel-only >"$log" 2>&1; then
+            if [[ -d "$target/logs" ]]; then
+              find "$target/logs" -name '*.log' -type f -exec tail -n 100 {} \; >>"$log"
+            fi
+            exit 1
+          fi
+          tar -C "$target" -cf - kernel/kernel.macho kernel/kernel.json \
+            tree/build/sheng-source-storage/root-policies.bin \
+            | zstd -T0 -3 | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-kernel.tar.zst.age
+    artifacts:
+      - artifacts/*.age
