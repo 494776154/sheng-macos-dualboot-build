@@ -3,7 +3,8 @@ from pathlib import Path
 import sys
 import tomllib
 
-core, device, uefi = map(Path, sys.argv[1:])
+core, device, uefi = map(Path, sys.argv[1:4])
+native = sys.argv[4:] == ['--native']
 
 
 def replace(source, old, new, path):
@@ -51,6 +52,10 @@ body = replace(body, '"kernel_args" = ["debug=0x14e",',
                '"kernel_args" = ["window-auto=0", "debug=0x14e",', path)
 body = replace(body, '"data_gib" = 210', '"data_gib" = 730', path)
 body = replace(body, '"max_image_bytes" = 202375168', '"max_image_bytes" = 201326592', path)
+if native:
+    # Keep the installed login policy and display arguments with the new GPU.
+    body = replace(body, '"aks=1", "aks-sls=3",', '"aks=1",', path)
+    body = replace(body, '"window-auto=0",', '"window-auto=0", "vt-paravirt=0", "dpu-vblank=1", "gop-hw-vblank=1",', path)
 updated = prefix + body
 board = tomllib.loads(updated)
 build = board['os_overrides'][profile]['payload']
@@ -68,6 +73,13 @@ updated = replace(source, anchor, '''  {"GCC", 0x00100000, 0x00200000, AddDev, M
 ''' + anchor, path)
 path.write_text(updated)
 
+
+if native:
+    if (board['arch']['page_size'] != 16384 or build['runtime']['gpu_backend'] != 'native'
+            or '0xd0000000:0x11000' not in build['adt']['owned_memory_outside_reserved']):
+        raise SystemExit('Expected 16K NativeMetal with panel DMA reservation')
+    # V2 supplies its own Wi-Fi ABI and display, power and Bluetooth hooks.
+    sys.exit(0)
 
 path = core / 'scripts/build-adreno-metal-bridge.py'
 source = path.read_text()

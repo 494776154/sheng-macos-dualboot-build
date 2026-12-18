@@ -72,3 +72,63 @@ workflows:
           mv artifacts/sheng-kernel.tar.zst.age.part artifacts/sheng-kernel.tar.zst.age
     artifacts:
       - artifacts/*.age
+  sheng-native:
+    name: Sheng - macOS 27.3 NativeMetal 16K staging
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: "26.6"
+      groups:
+        - sheng_build
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        UNIXNU_IPSW_JOBS: "16"
+        UNIXNU_RUST_TOOLCHAIN: "1.98.0"
+    scripts:
+      - name: Prepare NativeMetal and UEFI tools
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          test -n "${UNIXNU_BOOT48_ROOT_POLICIES_B64:-}"
+          [[ ${ARTIFACT_RECIPIENT:-} =~ ^age1[0-9a-z]+$ ]]
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          python3 -c 'import tomllib,sys;print(sys.version)'
+          brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc \
+            spirv-tools bison pkgconf unifdef openssl@3 zstd age
+          command -v rustup || brew install rustup
+          rustup toolchain install "$UNIXNU_RUST_TOOLCHAIN" --profile minimal --component rust-src
+          rustup default "$UNIXNU_RUST_TOOLCHAIN"
+          mkdir -p "$CM_BUILD_DIR/host-tools"
+          cd "$CM_BUILD_DIR/host-tools"
+          curl -fsSL --retry 1 -o ipsw.tar.gz https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_arm64_extras.tar.gz
+          echo '3bcfe41764a17f1d115deff6b0745de2ad73e68e8c0589ce2e7cee87109bb3b4  ipsw.tar.gz' | shasum -a 256 -c -
+          tar -xzf ipsw.tar.gz ipsw
+          ./ipsw version
+          printf 'sheng' | age -r "$ARTIFACT_RECIPIENT" >/dev/null
+          df -h .
+      - name: Build 16K XNU, native GPU runtime, and dual-boot firmware
+        script: |
+          #!/bin/bash
+          set -euo pipefail
+          umask 077
+          cd "$CM_BUILD_DIR"
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          export PATH="$CM_BUILD_DIR/host-tools:$HOME/.cargo/bin:$(brew --prefix bison)/bin:$PATH"
+          workspace="$CM_BUILD_DIR/build-native"
+          log="$CM_BUILD_DIR/sheng.log"
+          mkdir -p artifacts
+          trap 'age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng.log.age "$log"' EXIT
+          if ! bash build-sheng-native.sh "$workspace" >"$log" 2>&1; then
+            target="$workspace/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
+            if [[ -d "$target/logs" ]]; then
+              find "$target/logs" -name '*.log' -type f -exec tail -n 120 {} \; >>"$log"
+            fi
+            exit 1
+          fi
+          tar -C "$workspace/native-stage" -cf - staging-boot.img SILICIUM_UEFI.fd \
+            kernel.json payload.json manifest.json | zstd -T0 -3 \
+            | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-native.tar.zst.age.part
+          mv artifacts/sheng-native.tar.zst.age.part artifacts/sheng-native.tar.zst.age
+    artifacts:
+      - artifacts/*.age

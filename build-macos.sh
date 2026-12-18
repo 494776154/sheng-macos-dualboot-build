@@ -34,15 +34,11 @@ export UNIXNU_UNIQUE_CHIP_ID
 export UNIXNU_SHENG_ROOT_PARTITION=linux
 
 bash "$bundle/prepare-sheng-latest.sh" "$workspace"
-python3 - "$workspace/UniXNU" "$workspace/UniXNU-sheng" <<'PY'
-import base64
-import hashlib
-import json
-import os
+python3 - "$workspace/UniXNU" <<'PY'
 from pathlib import Path
 import sys
 
-core, device = map(Path, sys.argv[1:])
+core = Path(sys.argv[1])
 patch = core / 'patches/xnu-12377/native-4k-bootstrap-capacity.patch'
 source = patch.read_text()
 old = '''+/* Native 4 KiB: two roots plus up to seven L2 pages per 6 GiB mapping.
@@ -56,24 +52,8 @@ new = '''+/* Native 4 KiB: two roots plus up to fourteen L2 pages per 13 GiB map
 if source.count(old) != 1:
     raise SystemExit('Expected the pinned native 4 KiB bootstrap pool')
 patch.write_text(source.replace(old, new))
-
-bundle = base64.b64decode(os.environ['UNIXNU_BOOT48_ROOT_POLICIES_B64'], validate=True)
-if len(bundle) != 395 + 3 * 544 or bundle[:8] != b'VROOTKEY':
-    raise SystemExit('Expected the authenticated installed root policies')
-key = bundle[:395]
-digest = hashlib.sha256(key).digest()
-root = device / 'scripts/policies/macos-27.3-26C5035r'
-for offset, name in enumerate(('OS', 'SystemOS', 'App')):
-    policy = root / name
-    header = bundle[395 + offset * 544:395 + (offset + 1) * 544]
-    record = json.loads((policy / 'verification.json').read_text())
-    if header[56:88].hex() != record['image_sha256'] or header[120:152] != digest:
-        raise SystemExit(name + ': root policy does not match the pinned image and key')
-    record['trusted_key_sha256'] = digest.hex()
-    (policy / 'verification.json').write_text(json.dumps(record, indent=2) + '\n')
-    (policy / 'trusted-key.bin').write_bytes(key)
-    (policy / 'manifest.header.bin').write_bytes(header)
 PY
+python3 "$bundle/bind-sheng-policies.py" "$workspace/UniXNU-sheng"
 cd "$workspace/UniXNU"
 target=out/sheng/macos-27.3-26C5035r/sheng_macos
 if ! $kernel_only; then
