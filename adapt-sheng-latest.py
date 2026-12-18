@@ -78,6 +78,12 @@ if native:
     if (board['arch']['page_size'] != 16384 or build['runtime']['gpu_backend'] != 'native'
             or '0xd0000000:0x11000' not in build['adt']['owned_memory_outside_reserved']):
         raise SystemExit('Expected 16K NativeMetal with panel DMA reservation')
+    # Keep stock fingerprint firmware local. Allow only its staging subprocess
+    # to omit those two files. Keyboard, video and other firmware stay required.
+    path = core / 'scripts/build-boot-runtime.py'
+    stage = "run(sys.executable, Path(request['device']) / 'scripts/stage-fingerprint-firmware.py', firmware)"
+    path.write_text(replace(path.read_text(), stage,
+                            stage[:-1] + ", env=dict(os.environ, UNIXNU_ALLOW_MISSING_FIRMWARE='1'))", path))
     # V2 supplies its own Wi-Fi ABI and display, power and Bluetooth hooks.
     sys.exit(0)
 
