@@ -29,7 +29,8 @@ checkout() {
 if [[ ${2:-} == --native ]]; then
     checkout "$core" UniXNU 6b5722b283195e76e98614a46b7baf223b75c703
     checkout "$device" UniXNU-sheng 847bdf26f3b1db3765789302773c05ae2604f480
-    checkout "$uefi" uefi-sheng 4e782bdcb040f3e5b1754b7f11f28a75e1a98871
+    # Use the live 16 GiB RAM map. The 8 GiB fallback faults in DarwinFlush on this tablet.
+    checkout "$uefi" uefi-sheng e0dcc1144a02979a356271fa620bddb945475460
 else
     checkout "$core" UniXNU 46e733132a52b16fb92f12802cfbe244814e6f2b
     checkout "$device" UniXNU-sheng d2e65cc112bf0b4d3e9637c8610b33b0e306f77d

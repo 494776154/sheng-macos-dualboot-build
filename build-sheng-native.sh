@@ -8,8 +8,14 @@ workspace=${1:?Specify an absolute staging directory}
 umask 077
 core="$workspace/UniXNU"
 device="$workspace/UniXNU-sheng"
-target="$core/out/sheng/macos-27.3-26C5035r/sheng_macos"
-export UNIXNU_SHENG_ROOT_PARTITION=linux UNIXNU_PAGE_SIZE=16384 UNIXNU_GPU_BACKEND=native
+pages=${2:-16k}
+case "$pages" in
+    16k) UNIXNU_PAGE_SIZE=16384; config=sheng_macos ;;
+    4k)  UNIXNU_PAGE_SIZE=4096;  config=sheng_macos_4k ;;
+    *) echo 'Expected 16k or 4k' >&2; exit 2 ;;
+esac
+target="$core/out/sheng/macos-27.3-26C5035r/$config"
+export UNIXNU_SHENG_ROOT_PARTITION=linux UNIXNU_PAGE_SIZE UNIXNU_GPU_BACKEND=native
 export NATIVE_METAL_DIR="$core/drivers/NativeMetal" UNIXNU_NATIVEMETAL_DIR="$core/drivers/NativeMetal"
 export UNIXNU_UNIQUE_CHIP_ID=5348454E47563136
 
@@ -41,7 +47,7 @@ done
 ln -s "$(brew --prefix lld@22)/bin/lld-link" "${CLANG_BIN}lld-link"
 python3 "$bundle/pin-wifi-freebsd.py" "$device/drivers/Ath12kWifi"
 cd "$device"
-bash scripts/package.sh --os macos --page-size 16k --gpu-backend native \
+bash scripts/package.sh --os macos --page-size "$pages" --gpu-backend native \
     --unixnu "$core" --uefi "$workspace/uefi-sheng" --data-ramdisk "$workspace/staging.dbr"
 
 stage="$workspace/native-stage"
@@ -50,29 +56,33 @@ cp "$target/boot/boot.img" "$stage/staging-boot.img"
 cp "$workspace/uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd" "$stage/"
 cp "$target/kernel/kernel.json" "$target/payload/payload.json" "$stage/"
 python3 - "$stage" "$target" "$(git -C "$bundle" rev-parse HEAD)" <<'PY'
-import hashlib, json, sys
+import hashlib, json, os, sys
 from pathlib import Path
 stage, target = map(Path, sys.argv[1:3])
 def sha(path):
     with path.open('rb') as data:
         return hashlib.file_digest(data, 'sha256').hexdigest()
-config = (target / '.config').read_text().splitlines()
-for setting in ('CONFIG_XNU_ARM64_16K_PAGES=y', 'CONFIG_XNU_OWNER_DATA_VOLUME_UUID="2F830E08-150C-4F4E-B92B-B456FB71E467"'):
-    if setting not in config:
-        raise SystemExit('Unexpected kernel configuration')
+page_size = int(os.environ['UNIXNU_PAGE_SIZE'])
+config = dict(line.split('=', 1) for line in (target / '.config').read_text().splitlines()
+              if line.startswith('CONFIG_') and '=' in line)
+if (config.get('CONFIG_XNU_ARM64_16K_PAGES') != ('y' if page_size == 16384 else 'n')
+        or config.get('CONFIG_XNU_NATIVE_CS_HASH_CACHE') != ('n' if page_size == 16384 else 'y')
+        or config.get('CONFIG_XNU_OWNER_DATA_VOLUME_UUID') != '"2F830E08-150C-4F4E-B92B-B456FB71E467"'):
+    raise SystemExit('Unexpected kernel configuration')
 storage = target / 'tree/build/sheng-source-storage/NativeUfs.command.json'
 if '-DUNIXNU_SHENG_ROOT_PARTITION="linux"' not in json.loads(storage.read_text()):
     raise SystemExit('Unexpected UFS root partition')
 kernel = json.loads((stage / 'kernel.json').read_text())
 payload = json.loads((stage / 'payload.json').read_text())
 seed = sha(stage.parent / 'staging.dbr')
-if (kernel['adreno_abi_sha256'] != sha(target / 'tree/drivers/Adreno740/NativeAdrenoABI.h')
+if (kernel['page_size'] != page_size
+        or kernel['adreno_abi_sha256'] != sha(target / 'tree/drivers/Adreno740/NativeAdrenoABI.h')
         or kernel['candidate_sha256'] != payload['payload_kernel_sha256']
         or payload['data_ramdisk_sha256'] != seed or not payload['gpu_addon_sha256']
         or not payload['trust_cache_sha256'] or (stage / 'SILICIUM_UEFI.fd').stat().st_size != 3 << 20):
     raise SystemExit('Kernel, GPU, firmware or staging Data verification failed')
 files = {p.name:sha(p) for p in stage.iterdir()}
-manifest = dict(commit=sys.argv[3], sha256=files, gpu_backend='native', page_size=16384, seed_sha256=seed)
+manifest = dict(commit=sys.argv[3], sha256=files, gpu_backend='native', page_size=page_size, seed_sha256=seed)
 (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 print('PASS: encrypted staging inputs ready for local repack')
 PY

@@ -1,10 +1,12 @@
 """Keep the validated Mac and HyperOS layout on the pinned upstream revisions."""
 from pathlib import Path
+import os
 import sys
 import tomllib
 
 core, device, uefi = map(Path, sys.argv[1:4])
 native = sys.argv[4:] == ['--native']
+hybrid = native and os.environ.get('UNIXNU_PAGE_SIZE', '16384') == '16384'
 
 
 def replace(source, old, new, path):
@@ -52,6 +54,10 @@ body = replace(body, '"kernel_args" = ["debug=0x14e",',
                '"kernel_args" = ["window-auto=0", "debug=0x14e",', path)
 body = replace(body, '"data_gib" = 210', '"data_gib" = 730', path)
 body = replace(body, '"max_image_bytes" = 202375168', '"max_image_bytes" = 201326592', path)
+if hybrid:
+    # Match the kernel VA offset inside the 32 MiB bootstrap block on this 16 GiB sheng.
+    body = replace(body, '"owned_memory_size" = "0x280000000"',
+                   '"owned_memory_size" = "0x280000000"\n"owned_memory_floor" = "0x8c1000000"', path)
 if native:
     # Keep the installed login policy and display arguments with the new GPU.
     body = replace(body, '"aks=1", "aks-sls=3",', '"aks=1",', path)
@@ -78,6 +84,31 @@ if native:
     if (board['arch']['page_size'] != 16384 or build['runtime']['gpu_backend'] != 'native'
             or '0xd0000000:0x11000' not in build['adt']['owned_memory_outside_reserved']):
         raise SystemExit('Expected 16K NativeMetal with panel DMA reservation')
+    # If native data moved, the empty prelink marker must still delimit the retained kexts in KC __DATA.
+    path = core / 'kits/XnuPrelink/fileset_layout.py'
+    anchor = "            address = self.end('__DATA') if segment['name'] == '__PRELINK_DATA' else self.end('__KLD')"
+    path.write_text(replace(path.read_text(), anchor, anchor + """
+            if data_deferred and segment['name'] == '__PRELINK_DATA':
+                root = self.roots['__DATA']
+                address = min(start for start, end in self.occupied
+                              if root['va'] <= start < end <= root['va'] + root['size'])
+                if address % self.page_size:
+                    raise ValueError('Unaligned prelinked data start')""", path))
+if hybrid:
+    # io_map returns a pointer inside the allocation. Release exactly its full 16 KiB pages.
+    path = device / 'package/BootReset.c'
+    source = path.read_text()
+    start = source.index('static void unmap_all(')
+    end = source.index('  memset(m, 0, sizeof *m);', start)
+    block = source[start:end]
+    if block.count('ml_io_unmap(') != 4:
+        raise SystemExit('Unexpected BootReset unmap sites')
+    path.write_text(source[:start] + """static void sheng_release(vm_offset_t addr, vm_size_t size) {
+  const vm_size_t mask = 16384 - 1;
+  ml_io_unmap(addr & ~mask, ((addr & mask) + size + mask) & ~mask);
+}
+""" + block.replace('ml_io_unmap(', 'sheng_release(') + source[end:])
+if native:
     # Keep stock fingerprint firmware local. Allow only its staging subprocess
     # to omit those two files. Keyboard, video and other firmware stay required.
     path = core / 'scripts/build-boot-runtime.py'
