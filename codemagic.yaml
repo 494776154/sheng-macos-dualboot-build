@@ -99,18 +99,30 @@ workflows:
           command -v rustup || brew install rustup
           rustup toolchain install "$UNIXNU_RUST_TOOLCHAIN" --profile minimal --component rust-src
           rustup default "$UNIXNU_RUST_TOOLCHAIN"
-          mkdir -p "$CM_BUILD_DIR/host-tools"
+          mkdir "$CM_BUILD_DIR/host-tools"
           cd "$CM_BUILD_DIR/host-tools"
-          # Homebrew can install rustup without the cargo and rustc proxies.
-          # NativeMetal invokes both with a +toolchain argument.
-          proxy="$(command -v rustup)"
-          for tool in rustup rustc cargo; do
-            ln -s "$proxy" "$tool"
-          done
+          # Codemagic's rustup launcher does not dispatch through symlink names.
+          # Translate NativeMetal's +toolchain argument to the actual binaries.
+          cat >cargo <<'SH'
+          #!/bin/bash
+          set -eu
+          tc="${UNIXNU_RUST_TOOLCHAIN:?}"
+          if [[ ${1:-} == "+$tc" ]]; then shift; fi
+          exe=$(rustup which --toolchain "$tc" "${0##*/}")
+          export PATH="${exe%/*}:$PATH"
+          exec "$exe" "$@"
+          SH
+          cp cargo rustc
+          chmod +x cargo rustc
           export PATH="$PWD:$PATH"
-          rustc "+$UNIXNU_RUST_TOOLCHAIN" --version
-          cargo "+$UNIXNU_RUST_TOOLCHAIN" --version
+          rustc "+$UNIXNU_RUST_TOOLCHAIN" --version | grep '^rustc 1\.98\.0 '
+          cargo "+$UNIXNU_RUST_TOOLCHAIN" --version | grep '^cargo 1\.98\.0 '
           rustup component list --installed --toolchain "$UNIXNU_RUST_TOOLCHAIN" | grep '^rust-src'
+          mkdir -p smoke/src
+          printf '[package]\nname="sheng_check"\nversion="0.1.0"\nedition="2021"\n' >smoke/Cargo.toml
+          echo 'fn main() { println!("PASS"); }' >smoke/src/main.rs
+          cargo "+$UNIXNU_RUST_TOOLCHAIN" build --offline --release --manifest-path smoke/Cargo.toml --target-dir smoke/target
+          smoke/target/release/sheng_check | grep -x PASS
           curl -fsSL --retry 1 -o ipsw.tar.gz https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_arm64_extras.tar.gz
           echo '3bcfe41764a17f1d115deff6b0745de2ad73e68e8c0589ce2e7cee87109bb3b4  ipsw.tar.gz' | shasum -a 256 -c -
           tar -xzf ipsw.tar.gz ipsw
@@ -125,8 +137,8 @@ workflows:
           cd "$CM_BUILD_DIR"
           export DEVELOPER_DIR="$(xcode-select -p)"
           export PATH="$CM_BUILD_DIR/host-tools:$HOME/.cargo/bin:$(brew --prefix bison)/bin:$PATH"
-          rustc "+$UNIXNU_RUST_TOOLCHAIN" --version
-          cargo "+$UNIXNU_RUST_TOOLCHAIN" --version
+          rustc "+$UNIXNU_RUST_TOOLCHAIN" --version | grep '^rustc 1\.98\.0 '
+          cargo "+$UNIXNU_RUST_TOOLCHAIN" build --help >/dev/null
           workspace="$CM_BUILD_DIR/build-native"
           log="$CM_BUILD_DIR/sheng.log"
           mkdir -p artifacts
