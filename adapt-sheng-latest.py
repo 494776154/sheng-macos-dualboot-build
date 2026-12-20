@@ -42,6 +42,10 @@ path.write_text(updated)
 
 path = device / 'board.toml'
 source = path.read_text()
+if native:
+    # The local packer reads a separate ramdisk from staging and emits the final stock-based v4 image.
+    source = replace(source, 'header_version = 4\nembed_ramdisk_in_kernel = true',
+                     'header_version = 0\nembed_ramdisk_in_kernel = false', path)
 profile = 'macos-27.3-26C5035r'
 payload = f'["os_overrides"."{profile}"."payload"]'
 start = source.index(payload)
@@ -60,7 +64,7 @@ if hybrid:
                    '"owned_memory_size" = "0x280000000"\n"owned_memory_floor" = "0x8c1000000"', path)
 if native:
     # Keep the installed login policy and display arguments with the new GPU.
-    body = replace(body, '"aks=1", "aks-sls=3",', '"aks=1",', path)
+    body = replace(body, '"aks=1", "aks-sls=3", "aks-data-identity=2",', '"aks=1",', path)
     body = replace(body, '"window-auto=0",', '"window-auto=0", "vt-paravirt=0", "dpu-vblank=1", "gop-hw-vblank=1",', path)
 updated = prefix + body
 board = tomllib.loads(updated)
@@ -77,6 +81,9 @@ anchor = '  {"IPC_ROUTER_TOP", 0x00400000, 0x00100000, AddDev, MMAP_IO, UNCACHEA
 updated = replace(source, anchor, '''  {"GCC", 0x00100000, 0x00200000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
   {"UFS", 0x01D80000, 0x00010000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
 ''' + anchor, path)
+if native:
+    updated = replace(updated, '#define SHENG_RD_MAILBOX_ADDR 0xA70FF000ULL',
+                      '#define SHENG_RD_MAILBOX_ADDR 0', path)
 path.write_text(updated)
 
 
@@ -84,38 +91,24 @@ if native:
     if (board['arch']['page_size'] != 16384 or build['runtime']['gpu_backend'] != 'native'
             or '0xd0000000:0x11000' not in build['adt']['owned_memory_outside_reserved']):
         raise SystemExit('Expected 16K NativeMetal with panel DMA reservation')
-    # If native data moved, the empty prelink marker must still delimit the retained kexts in KC __DATA.
-    path = core / 'kits/XnuPrelink/fileset_layout.py'
-    anchor = "            address = self.end('__DATA') if segment['name'] == '__PRELINK_DATA' else self.end('__KLD')"
-    path.write_text(replace(path.read_text(), anchor, anchor + """
-            if data_deferred and segment['name'] == '__PRELINK_DATA':
-                root = self.roots['__DATA']
-                address = min(start for start, end in self.occupied
-                              if root['va'] <= start < end <= root['va'] + root['size'])
-                if address % self.page_size:
-                    raise ValueError('Unaligned prelinked data start')""", path))
-if hybrid:
-    # io_map returns a pointer inside the allocation. Release exactly its full 16 KiB pages.
-    path = device / 'package/BootReset.c'
+    # Core PR 398 handles the page revalidation. Drop the earlier temporary dyld exception.
+    series = core / 'profiles/os' / profile / 'patches/xnu/series'
+    if '../xnu-12377/cshash-timebase-fixup-revalidation.patch' not in series.read_text().splitlines():
+        raise SystemExit('Missing upstream page revalidation fix')
+    path = device / 'patches/xnu-12377/series'
+    path.write_text(replace(path.read_text(), 'sheng-tmp-dyld-initial-page-workaround.patch\n', '', path))
+
+    # The dual-boot picker advertises the payload through the FDT. Ignore stale mailbox data.
+    path = core / 'package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c'
     source = path.read_text()
-    start = source.index('static void unmap_all(')
-    end = source.index('  memset(m, 0, sizeof *m);', start)
-    block = source[start:end]
-    if block.count('ml_io_unmap(') != 4:
-        raise SystemExit('Unexpected BootReset unmap sites')
-    path.write_text(source[:start] + """static void sheng_release(vm_offset_t addr, vm_size_t size) {
-  const vm_size_t mask = 16384 - 1;
-  ml_io_unmap(addr & ~mask, ((addr & mask) + size + mask) & ~mask);
-}
-""" + block.replace('ml_io_unmap(', 'sheng_release(') + source[end:])
-if native:
-    # Keep stock fingerprint firmware local. Allow only its staging subprocess
-    # to omit those two files. Keyboard, video and other firmware stay required.
-    path = core / 'scripts/build-boot-runtime.py'
-    stage = "run(sys.executable, Path(request['device']) / 'scripts/stage-fingerprint-firmware.py', firmware)"
-    path.write_text(replace(path.read_text(), stage,
-                            stage[:-1] + ", env=dict(os.environ, UNIXNU_ALLOW_MISSING_FIRMWARE='1'))", path))
-    # V2 supplies its own Wi-Fi ABI and display, power and Bluetooth hooks.
+    begin = source.index('  CONST UINT64 *Mailbox = ')
+    end = source.index('    Chosen = FdtPathOffset (Fdt, "/chosen");', begin)
+    path.write_text(source[:begin] + '  {\n' + source[end:])
+    # Preserve the three new channel / TX queue exports from the pinned Ath12kWifi ABI.
+    path = device / 'scripts/build-ath12k-wifi.py'
+    anchor = "        '_nw_wifi_scan_frequencies', '_nw_wifi_bss_count',"
+    path.write_text(replace(path.read_text(), anchor, anchor +
+                            "\n        '_nw_wifi_channels_get', '_nw_wifi_tx_queue_configure', '_nw_wifi_tx_queue_stats_get',", path))
     sys.exit(0)
 
 path = core / 'scripts/build-adreno-metal-bridge.py'

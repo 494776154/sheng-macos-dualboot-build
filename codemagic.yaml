@@ -73,7 +73,7 @@ workflows:
     artifacts:
       - artifacts/*.age
   sheng-native:
-    name: Sheng - macOS 27.3 NativeMetal 4K staging
+    name: Sheng - macOS 27.3 NativeMetal 16K staging (16 GiB)
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -129,7 +129,7 @@ workflows:
           ./ipsw version
           printf 'sheng' | age -r "$ARTIFACT_RECIPIENT" >/dev/null
           df -h .
-      - name: Build 4K XNU, native GPU runtime, and dual-boot firmware
+      - name: Build 16K XNU, native GPU runtime, and dual-boot firmware
         script: |
           #!/bin/bash
           set -euo pipefail
@@ -143,8 +143,8 @@ workflows:
           log="$CM_BUILD_DIR/sheng.log"
           mkdir -p artifacts
           trap 'age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng.log.age "$log"' EXIT
-          if ! bash build-sheng-native.sh "$workspace" 4k >"$log" 2>&1; then
-            target="$workspace/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos_4k"
+          if ! bash build-sheng-native.sh "$workspace" 16k >"$log" 2>&1; then
+            target="$workspace/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
             if [[ -d "$target/logs" ]]; then
               find "$target/logs" -name '*.log' -type f -exec tail -n 120 {} \; >>"$log"
             fi

@@ -47,12 +47,13 @@ done
 ln -s "$(brew --prefix lld@22)/bin/lld-link" "${CLANG_BIN}lld-link"
 python3 "$bundle/pin-wifi-freebsd.py" "$device/drivers/Ath12kWifi"
 cd "$device"
-bash scripts/package.sh --os macos --page-size "$pages" --gpu-backend native \
+bash scripts/package.sh --os macos --page-size "$pages" --ram 16gb --gpu-backend native \
     --unixnu "$core" --uefi "$workspace/uefi-sheng" --data-ramdisk "$workspace/staging.dbr"
 
 stage="$workspace/native-stage"
 mkdir "$stage"
-cp "$target/boot/boot.img" "$stage/staging-boot.img"
+cmp "$target/boot/boot.img" "$target/boot/boot-16gb.img"
+cp "$target/boot/boot-16gb.img" "$stage/staging-boot.img"
 cp "$workspace/uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd" "$stage/"
 cp "$target/kernel/kernel.json" "$target/payload/payload.json" "$stage/"
 python3 - "$stage" "$target" "$(git -C "$bundle" rev-parse HEAD)" <<'PY'
@@ -63,6 +64,9 @@ def sha(path):
     with path.open('rb') as data:
         return hashlib.file_digest(data, 'sha256').hexdigest()
 page_size = int(os.environ['UNIXNU_PAGE_SIZE'])
+stamp = stage.parent / 'uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/.unixnu-defines.json'
+if json.loads(stamp.read_text()).get('SHENG_RAM_GB') != '16':
+    raise SystemExit('Expected the 16 GiB UEFI memory map')
 config = dict(line.split('=', 1) for line in (target / '.config').read_text().splitlines()
               if line.startswith('CONFIG_') and '=' in line)
 if (config.get('CONFIG_XNU_ARM64_16K_PAGES') != ('y' if page_size == 16384 else 'n')
