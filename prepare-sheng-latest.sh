@@ -27,10 +27,10 @@ checkout() {
 }
 
 if [[ ${2:-} == --native ]]; then
-    checkout "$core" UniXNU 2d8ccca90233ae45f4e100ca7e97bdf668e2db4a
-    checkout "$device" UniXNU-sheng bdf1634c1dd5a153018588325080877a752880af
+    checkout "$core" UniXNU 733ec93c4b6e41e9b08eef71c7062a9f4758418f
+    checkout "$device" UniXNU-sheng 358df514adf25918951b6391954964776d215315
     # Use the live 16 GiB RAM map. The 8 GiB fallback faults in DarwinFlush on this tablet.
-    checkout "$uefi" uefi-sheng 39e7a6ea91b80941cdf9e1dafaad7264909c2d06
+    checkout "$uefi" uefi-sheng f8cd5789f33614fabee0901fbb512b050efbaa58
 else
     checkout "$core" UniXNU 46e733132a52b16fb92f12802cfbe244814e6f2b
     checkout "$device" UniXNU-sheng d2e65cc112bf0b4d3e9637c8610b33b0e306f77d
@@ -56,7 +56,7 @@ pin_component() {
 ufs="$device/drivers/ShengUfs"
 if [[ ${2:-} == --native ]]; then
     # Keep the coordinated gitlinks from the V2 releases.
-    [[ $(git -C "$core/drivers/NativeMetal" rev-parse HEAD) == db624fa171b0a414a6fd400b20a479749941d123 ]]
+    [[ $(git -C "$core/drivers/NativeMetal" rev-parse HEAD) == 24d15979cf470f90b312c2c5db42f41a80638e0b ]]
     [[ $(git -C "$core/drivers/DarwinBoot" rev-parse HEAD) == 28bf7aead2e1aa5db8433c58db5d3c9bad8bc71d ]]
     [[ $(git -C "$ufs" rev-parse HEAD) == d9cdb02ce0f9a601224612cbbc791dc71c101801 ]]
 else
