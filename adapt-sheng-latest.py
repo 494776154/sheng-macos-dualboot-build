@@ -65,7 +65,7 @@ if hybrid:
 if native:
     # Keep the installed login policy and display arguments with the new GPU.
     body = replace(body, '"aks=1", "aks-sls=3", "aks-data-identity=2",', '"aks=1",', path)
-    body = replace(body, '"window-auto=0",', '"window-auto=0", "vt-paravirt=0", "dpu-vblank=1", "gop-hw-vblank=1",', path)
+    body = replace(body, '"window-auto=0",', '"window-auto=0", "vt-paravirt=0", "gop-hw-vblank=1",', path)
 updated = prefix + body
 board = tomllib.loads(updated)
 build = board['os_overrides'][profile]['payload']
@@ -89,8 +89,8 @@ path.write_text(updated)
 
 if native:
     if (board['arch']['page_size'] != 16384 or build['runtime']['gpu_backend'] != 'native'
-            or '0xd0000000:0x11000' not in build['adt']['owned_memory_outside_reserved']):
-        raise SystemExit('Expected 16K NativeMetal with panel DMA reservation')
+            or '0xd0000000:0x70000' not in build['adt']['owned_memory_outside_reserved']):
+        raise SystemExit('Expected 16K NativeMetal with display and sensor DMA reservation')
     # Core PR 398 handles the page revalidation. Drop the earlier temporary dyld exception.
     series = core / 'profiles/os' / profile / 'patches/xnu/series'
     if '../xnu-12377/cshash-timebase-fixup-revalidation.patch' not in series.read_text().splitlines():
