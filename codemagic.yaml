@@ -73,7 +73,7 @@ workflows:
     artifacts:
       - artifacts/*.age
   sheng-native:
-    name: Sheng - macOS 27.3 NativeMetal 16K staging (16 GiB)
+    name: Sheng - 26C62 16K system and dual boot (16 GiB)
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -89,7 +89,7 @@ workflows:
         script: |
           #!/bin/bash
           set -euo pipefail
-          test -n "${UNIXNU_BOOT48_ROOT_POLICIES_B64:-}"
+          unset UNIXNU_BOOT48_ROOT_POLICIES_B64
           [[ ${ARTIFACT_RECIPIENT:-} =~ ^age1[0-9a-z]+$ ]]
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
@@ -143,16 +143,23 @@ workflows:
           log="$CM_BUILD_DIR/sheng.log"
           mkdir -p artifacts
           trap 'age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng.log.age "$log"' EXIT
+          unset UNIXNU_BOOT48_ROOT_POLICIES_B64
           if ! bash build-sheng-native.sh "$workspace" 16k >"$log" 2>&1; then
-            target="$workspace/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
+            target="$workspace/UniXNU/out/sheng/macos-27.3-26C62/sheng_macos"
             if [[ -d "$target/logs" ]]; then
               find "$target/logs" -name '*.log' -type f -exec tail -n 120 {} \; >>"$log"
             fi
             exit 1
           fi
           tar -C "$workspace/native-stage" -cf - staging-boot.img SILICIUM_UEFI.fd \
-            kernel.json payload.json manifest.json | zstd -T0 -3 \
+            kernel.json payload.json manifest.json root-policies.bin unixnu-root.json | zstd -T0 -3 \
             | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-native.tar.zst.age.part
           mv artifacts/sheng-native.tar.zst.age.part artifacts/sheng-native.tar.zst.age
+          target="$workspace/UniXNU/out/sheng/macos-27.3-26C62/sheng_macos"
+          zstd -T0 -3 -c "$target/userdata/userdata-root.img" | age -r "$ARTIFACT_RECIPIENT" \
+            | split -b 768m -a 3 - artifacts/root-26C62.age.part-
+          shasum -a 256 artifacts/root-26C62.age.part-* > artifacts/root-parts.sha256
     artifacts:
       - artifacts/*.age
+      - artifacts/root-26C62.age.part-*
+      - artifacts/root-parts.sha256

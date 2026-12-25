@@ -11,17 +11,15 @@ device="$workspace/UniXNU-sheng"
 pages=${2:-16k}
 case "$pages" in
     16k) UNIXNU_PAGE_SIZE=16384; config=sheng_macos ;;
-    4k)  UNIXNU_PAGE_SIZE=4096;  config=sheng_macos_4k ;;
-    *) echo 'Expected 16k or 4k' >&2; exit 2 ;;
+    *) echo 'The 26C62 upgrade requires 16k' >&2; exit 2 ;;
 esac
-target="$core/out/sheng/macos-27.3-26C5035r/$config"
+target="$core/out/sheng/macos-27.3-26C62/$config"
 export UNIXNU_SHENG_ROOT_PARTITION=linux UNIXNU_PAGE_SIZE UNIXNU_GPU_BACKEND=native
 export NATIVE_METAL_DIR="$core/drivers/NativeMetal" UNIXNU_NATIVEMETAL_DIR="$core/drivers/NativeMetal"
 export UNIXNU_UNIQUE_CHIP_ID=5348454E47563136
 
 bash "$bundle/prepare-sheng-latest.sh" "$workspace" --native
-python3 "$bundle/bind-sheng-policies.py" "$device"
-unset UNIXNU_BOOT48_ROOT_POLICIES_B64
+
 curl --fail --silent --show-error --location --retry 1 \
     https://raw.githubusercontent.com/SharkyWoA/UEFI-sheng/e7e41eade8b81c1d2c8e67955d0651e403ba3429/Include/BootResetCore.h \
     -o "$workspace/BootResetCore.h"
@@ -47,11 +45,16 @@ done
 ln -s "$(brew --prefix lld@22)/bin/lld-link" "${CLANG_BIN}lld-link"
 python3 "$bundle/pin-wifi-freebsd.py" "$device/drivers/Ath12kWifi"
 cd "$device"
-bash scripts/package.sh --os macos --page-size "$pages" --ram 16gb --gpu-backend native \
+python3 "$bundle/prepare-26c62-root.py" "$core" "$device" "$target"
+bash scripts/package.sh --os macos-27.3-26C62 --page-size "$pages" --ram 16gb --gpu-backend native \
     --unixnu "$core" --uefi "$workspace/uefi-sheng" --data-ramdisk "$workspace/staging.dbr"
 
 stage="$workspace/native-stage"
 mkdir "$stage"
+cp "$target/userdata/unixnu-root.json" "$stage/"
+cp "$target/tree/build/sheng-source-storage/root-policies.bin" "$stage/"
+test "$(git -C "$core/kits/XnuPrelink" rev-parse HEAD)" = a16e1e59edf494ceb82bf96279b5aa942d7d89e2
+test "$(git -C "$device/drivers/QcaBluetooth" rev-parse HEAD)" = c5d4b3061b930b7a04be6116d2bb34b3e5844249
 cmp "$target/boot/boot.img" "$target/boot/boot-16gb.img"
 cp "$target/boot/boot-16gb.img" "$stage/staging-boot.img"
 cp "$workspace/uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd" "$stage/"

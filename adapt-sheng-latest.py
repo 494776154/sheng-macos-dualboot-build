@@ -46,7 +46,7 @@ if native:
     # The local packer reads a separate ramdisk from staging and emits the final stock-based v4 image.
     source = replace(source, 'header_version = 4\nembed_ramdisk_in_kernel = true',
                      'header_version = 0\nembed_ramdisk_in_kernel = false', path)
-profile = 'macos-27.3-26C5035r'
+profile = 'macos-27.3-26C62' if native else 'macos-27.3-26C5035r'
 payload = f'["os_overrides"."{profile}"."payload"]'
 start = source.index(payload)
 prefix, body = source[:start], source[start:]
@@ -63,7 +63,8 @@ if hybrid:
     body = replace(body, '"owned_memory_size" = "0x280000000"',
                    '"owned_memory_size" = "0x280000000"\n"owned_memory_floor" = "0x8c1000000"', path)
 if native:
-    # Keep the installed login policy and display arguments with the new GPU.
+    # The 26C62 port was validated with uncompressed scanout.
+    body = replace(body, '"dpu-ubwc=2"', '"dpu-ubwc=0"', path)
     body = replace(body, '"aks=1", "aks-sls=3", "aks-data-identity=2",', '"aks=1",', path)
     body = replace(body, '"window-auto=0",', '"window-auto=0", "vt-paravirt=0", "gop-hw-vblank=1",', path)
 updated = prefix + body

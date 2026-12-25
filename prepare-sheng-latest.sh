@@ -9,14 +9,14 @@ device="$workspace/UniXNU-sheng"
 uefi="$workspace/uefi-sheng"
 
 checkout() {
-    local path=$1 name=$2 revision=$3
+    local path=$1 name=$2 revision=$3 owner=${4:-UniXNU}
     if [[ ! -e "$path/.git" ]]; then
         if [[ -e "$path" ]]; then
             printf 'Expected a dedicated Git checkout at %s\n' "$path" >&2
             exit 1
         fi
         git init -q "$path"
-        git -C "$path" remote add origin "https://github.com/UniXNU/$name.git"
+        git -C "$path" remote add origin "https://github.com/$owner/$name.git"
         git -C "$path" fetch --depth 1 origin "$revision"
         git -C "$path" switch --detach FETCH_HEAD
     fi
@@ -27,8 +27,8 @@ checkout() {
 }
 
 if [[ ${2:-} == --native ]]; then
-    checkout "$core" UniXNU 24d4779e28a6536f18d42bdcb1ea5ce8f5a09009
-    checkout "$device" UniXNU-sheng 57c106525f340cb869d4f6f98501bc7a1fcbc054
+    checkout "$core" UniXNU c4575bba3b50a52088fc2f36ab752c62b3bce0ce myendless1
+    checkout "$device" UniXNU-sheng 241b6cb3a194a8d6dc0a9a7e87452e034552750e myendless1
     # Use the live 16 GiB RAM map. The 8 GiB fallback faults in DarwinFlush on this tablet.
     checkout "$uefi" uefi-sheng f8cd5789f33614fabee0901fbb512b050efbaa58
 else
@@ -55,7 +55,10 @@ pin_component() {
 }
 ufs="$device/drivers/ShengUfs"
 if [[ ${2:-} == --native ]]; then
-    # Keep the coordinated gitlinks from the V2 releases.
+    git -C "$core/kits/XnuPrelink" remote set-url origin https://github.com/myendless1/XnuPrelink.git
+    git -C "$device/drivers/QcaBluetooth" remote set-url origin https://github.com/myendless1/QcaBluetooth.git
+    pin_component "$core" kits/XnuPrelink a16e1e59edf494ceb82bf96279b5aa942d7d89e2
+    pin_component "$device" drivers/QcaBluetooth c5d4b3061b930b7a04be6116d2bb34b3e5844249
     [[ $(git -C "$core/drivers/NativeMetal" rev-parse HEAD) == 7b8620cbd28a257d87d67d1ce3298dd4ad7f8911 ]]
     [[ $(git -C "$core/drivers/DarwinBoot" rev-parse HEAD) == 28bf7aead2e1aa5db8433c58db5d3c9bad8bc71d ]]
     [[ $(git -C "$ufs" rev-parse HEAD) == d9cdb02ce0f9a601224612cbbc791dc71c101801 ]]
@@ -86,7 +89,7 @@ import tomllib
 from unixnu.profiles import merge
 
 board = tomllib.loads(Path(sys.argv[1]).read_text())
-profile = board['os_overrides']['macos-27.3-26C5035r']
+profile = board['os_overrides']['macos-27.3-26C62' if 'macos-27.3-26C62' in board['os_overrides'] else 'macos-27.3-26C5035r']
 payload = merge(board, profile)['payload']
 if payload.get('panic_screen') is not False or payload.get('entry_probe_reset_delay'):
     raise SystemExit('Unexpected entry probe in the resolved macOS payload')
