@@ -60,12 +60,28 @@ cp "$target/boot/boot-16gb.img" "$stage/staging-boot.img"
 cp "$workspace/uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd" "$stage/"
 cp "$target/kernel/kernel.json" "$target/payload/payload.json" "$stage/"
 python3 - "$stage" "$target" "$(git -C "$bundle" rev-parse HEAD)" <<'PY'
-import hashlib, json, os, sys
+import hashlib, json, os, subprocess, sys
 from pathlib import Path
 stage, target = map(Path, sys.argv[1:3])
 def sha(path):
     with path.open('rb') as data:
         return hashlib.file_digest(data, 'sha256').hexdigest()
+# Validate the actual staged driver sources after the release resolver has run.
+drivers = {}
+for name, expected, pattern in [
+    ('Adreno740', 'f24b2ab38acba6ba0bfbde88f94f1d4bed8ffd31', 'NativeAdreno*'),
+    ('GopFramebuffer', 'd8bfc12b6f2a195e831c8276683b4481073f1ff8', 'Native*'),
+]:
+    src = stage.parent / 'UniXNU/drivers' / name
+    rev = subprocess.check_output(['git', '-C', src, 'rev-parse', 'HEAD'], text=True).strip()
+    if rev != expected:
+        raise SystemExit('Driver revision changed during build: ' + name)
+    subprocess.run(['git', '-C', src, 'diff', '--exit-code', 'HEAD', '--'], check=True)
+    files = {p.name:sha(p) for p in src.glob(pattern) if p.suffix in ('.cpp', '.h') and p.is_file()}
+    if not files or any(sha(target / 'tree/drivers' / name / f) != h for f,h in files.items()):
+        raise SystemExit('Resolved driver mismatch: ' + name)
+    drivers[name] = dict(revision=rev, files=files)
+    print('PASS: driver', name, rev, len(files), 'sources')
 page_size = int(os.environ['UNIXNU_PAGE_SIZE'])
 stamp = stage.parent / 'uefi-sheng/Build/shengPkg/DEBUG_CLANGPDB/.unixnu-defines.json'
 if json.loads(stamp.read_text()).get('SHENG_RAM_GB') != '16':
@@ -83,13 +99,14 @@ kernel = json.loads((stage / 'kernel.json').read_text())
 payload = json.loads((stage / 'payload.json').read_text())
 seed = sha(stage.parent / 'staging.dbr')
 if (kernel['page_size'] != page_size
+        or kernel['adreno_abi_sha256'] != '94c04889d1a1659311a8e0775e7a5ed8b2adfdcf590e7aff54f5da59c5df4584'
         or kernel['adreno_abi_sha256'] != sha(target / 'tree/drivers/Adreno740/NativeAdrenoABI.h')
         or kernel['candidate_sha256'] != payload['payload_kernel_sha256']
         or payload['data_ramdisk_sha256'] != seed or not payload['gpu_addon_sha256']
         or not payload['trust_cache_sha256'] or (stage / 'SILICIUM_UEFI.fd').stat().st_size != 3 << 20):
     raise SystemExit('Kernel, GPU, firmware or staging Data verification failed')
 files = {p.name:sha(p) for p in stage.iterdir()}
-manifest = dict(commit=sys.argv[3], sha256=files, gpu_backend='native', page_size=page_size, seed_sha256=seed)
+manifest = dict(commit=sys.argv[3], drivers=drivers, sha256=files, gpu_backend='native', page_size=page_size, seed_sha256=seed)
 (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
 print('PASS: encrypted staging inputs ready for local repack')
 PY

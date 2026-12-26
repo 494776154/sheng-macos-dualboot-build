@@ -73,7 +73,7 @@ workflows:
     artifacts:
       - artifacts/*.age
   sheng-native:
-    name: Sheng - 26C62 16K system and dual boot (16 GiB)
+    name: Sheng - 26C62 16K graphics update (16 GiB, boot only)
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -155,11 +155,5 @@ workflows:
             kernel.json payload.json manifest.json root-policies.bin unixnu-root.json | zstd -T0 -3 \
             | age -r "$ARTIFACT_RECIPIENT" -o artifacts/sheng-native.tar.zst.age.part
           mv artifacts/sheng-native.tar.zst.age.part artifacts/sheng-native.tar.zst.age
-          target="$workspace/UniXNU/out/sheng/macos-27.3-26C62/sheng_macos"
-          zstd -T0 -3 -c "$target/userdata/userdata-root.img" | age -r "$ARTIFACT_RECIPIENT" \
-            | split -b 768m -a 3 - artifacts/root-26C62.age.part-
-          shasum -a 256 artifacts/root-26C62.age.part-* > artifacts/root-parts.sha256
     artifacts:
       - artifacts/*.age
-      - artifacts/root-26C62.age.part-*
-      - artifacts/root-parts.sha256

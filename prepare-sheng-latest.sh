@@ -27,8 +27,8 @@ checkout() {
 }
 
 if [[ ${2:-} == --native ]]; then
-    checkout "$core" UniXNU c4575bba3b50a52088fc2f36ab752c62b3bce0ce myendless1
-    checkout "$device" UniXNU-sheng 241b6cb3a194a8d6dc0a9a7e87452e034552750e myendless1
+    checkout "$core" UniXNU 103408657e25764e9189eea9de87a68b95ccbde5 myendless1
+    checkout "$device" UniXNU-sheng e61021c7bef8c04c7a8848a1deb538f44be401b4 myendless1
     # Use the live 16 GiB RAM map. The 8 GiB fallback faults in DarwinFlush on this tablet.
     checkout "$uefi" uefi-sheng f8cd5789f33614fabee0901fbb512b050efbaa58
 else
@@ -57,6 +57,9 @@ ufs="$device/drivers/ShengUfs"
 if [[ ${2:-} == --native ]]; then
     git -C "$core/kits/XnuPrelink" remote set-url origin https://github.com/myendless1/XnuPrelink.git
     git -C "$device/drivers/QcaBluetooth" remote set-url origin https://github.com/myendless1/QcaBluetooth.git
+    git -C "$core/drivers/GopFramebuffer" remote set-url origin https://github.com/myendless1/GopFramebuffer.git
+    pin_component "$core" drivers/GopFramebuffer d8bfc12b6f2a195e831c8276683b4481073f1ff8
+    pin_component "$core" drivers/Adreno740 f24b2ab38acba6ba0bfbde88f94f1d4bed8ffd31
     pin_component "$core" kits/XnuPrelink a16e1e59edf494ceb82bf96279b5aa942d7d89e2
     pin_component "$device" drivers/QcaBluetooth c5d4b3061b930b7a04be6116d2bb34b3e5844249
     [[ $(git -C "$core/drivers/NativeMetal" rev-parse HEAD) == 7b8620cbd28a257d87d67d1ce3298dd4ad7f8911 ]]

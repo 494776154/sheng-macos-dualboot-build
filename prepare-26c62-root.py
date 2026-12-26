@@ -54,6 +54,10 @@ for w, obj in zip(record['windows'], record['objects'], strict=True):
     if (w['sha256'] != ctx.board['root'][name.lower() + '_image_sha256']
             or obj['name'] != name + '.vroot' or obj['size'] != (w['size'] // 4096) * 32):
         raise SystemExit('Root image verification failed: ' + name)
+# This update ships only boot. All three system volumes and all three block
+# tables must match the existing 26C62 image byte for byte.
+if record['image_sha256'] != 'ec7039b0c6effc8f0d0943ffba25b90f8fde5aab9ce0dedc446bea4872fdcb7e':
+    raise SystemExit('26C62 system image differs from installed base')
 record.pop('flash_command', None)
 record.pop('userdata_bytes', None)
 record['target_partition'] = 'linux'
